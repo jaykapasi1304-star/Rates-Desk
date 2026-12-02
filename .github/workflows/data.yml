@@ -1,0 +1,27 @@
+name: Refresh public market data
+# Free official data for the public site, every night Monday to Saturday at 03:20 IST (21:50 UTC the evening before).
+on:
+  schedule:
+    - cron: '50 21 * * 0-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch official data
+        run: |
+          for m in us auctions official basis; do python tools/update_data.py $m || echo "$m failed"; done
+      - name: Commit
+        run: |
+          git config user.name "Rates Desk data"
+          git config user.email "noreply@github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "Public data refresh" && git push)

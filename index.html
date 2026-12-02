@@ -3099,6 +3099,30 @@ function runMod(k) { const mod = M[k]; if (!mod) return; try { mod.run(); dirty.
 function debounce(fn, ms = 160) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function bindInputs(rootId, fn) { const r = $(rootId); if (!r) return; const d = debounce(fn); r.addEventListener('input', e => { if (e.target.matches('input,select,textarea') && !e.target.dataset.nolive) d(); }); r.addEventListener('change', e => { if (e.target.matches('select,input[type=checkbox],input[type=date]') && !e.target.dataset.nolive) fn(); }); }
 
+/* ---------- Laptop server bridge: when rdserver.py serves the page, it stands in for Claude's platform ----------
+   The server injects window.RD_LOCAL = { token }. This file then provides window.claude.use() with the same
+   database, identity, Claude and download calls the page uses inside Claude, all answered by the laptop. */
+const RDL = (() => { const L = window.RD_LOCAL; if (!L || window.claude) return null;
+  const H = { 'X-RD-Token': L.token, 'Content-Type': 'application/json' };
+  const api = (p, o = {}) => fetch(p, { ...o, headers: { ...H, ...(o.headers || {}) } }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok || j.error) { const e = new Error(j.error || r.statusText); e.code = j.code || 'server_error'; throw e; } return j; });
+  const snap = (id, x) => ({ id, exists: !!x.exists, data: () => (x.exists ? x.data : undefined), metadata: { fromCache: false } });
+  const enc = p => encodeURIComponent(p), tail = p => p.split('/').pop();
+  const poll = (load, key, cb, err) => { let last = null, stop = false; const tick = () => { if (stop) return; load().then(x => { const k = key(x); if (k !== last) { last = k; cb(x); } }, e => { if (err) err(e); }).finally(() => { if (!stop) setTimeout(tick, 15000); }); }; tick(); return () => { stop = true; }; };
+  const docRef = path => ({ id: tail(path), path,
+    get: () => api('/api/db/doc?p=' + enc(path)).then(x => snap(tail(path), x)),
+    set: data => api('/api/db/doc?p=' + enc(path), { method: 'PUT', body: JSON.stringify(data) }),
+    onSnapshot: (cb, err) => poll(() => api('/api/db/doc?p=' + enc(path)), x => (x.exists ? x.v : 'none'), x => cb(snap(tail(path), x)), err) });
+  const collRef = path => ({ path, doc: id => docRef(path + '/' + id),
+    get: () => api('/api/db/coll?p=' + enc(path)).then(x => ({ docs: x.docs.map(d => snap(d.id, { exists: true, data: d.data })) })),
+    onSnapshot: (cb, err) => poll(() => api('/api/db/coll?p=' + enc(path)), x => x.docs.map(d => d.id + ':' + d.v).join('|'), x => cb({ docs: x.docs.map(d => snap(d.id, { exists: true, data: d.data })) }), err) });
+  const sample = Object.assign(async (input, opts = {}) => { if (opts.onText) try { opts.onText({ text: 'Thinking...', delta: '' }); } catch (e) { /* ignore */ }
+    const r = await api('/api/sample', { method: 'POST', body: JSON.stringify({ input, tier: opts.modelTier || 'default' }), signal: opts.signal });
+    if (opts.onText) try { opts.onText({ text: r.text, delta: r.text }); } catch (e) { /* ignore */ } return { text: r.text, truncated: false }; }, { local: true, limits: async () => ({ images: false }) });
+  const ns = { db: { doc: docRef, collection: collRef }, user: { id: async () => 'laptop', me: async () => ({ id: 'laptop' }) }, sample,
+    downloads: { save: async ({ filename, data }) => { const b = data instanceof Blob ? data : new Blob([data]), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); } } };
+  window.claude = { use: name => Promise.resolve(ns[name] || null) };
+  return { api, token: L.token }; })();
+
 /* ---------- Curves & swaps (Chapter 2.1, 2.2, 2.4) ---------- */
 M.curves = {
   title: 'Curves & swaps',
@@ -6060,8 +6084,13 @@ function xPack() {
       P.feedAsOf = L.asOf; } else P.notes.push('no market digest loaded'); } catch (e) { /* none */ }
   try { const a = typeof auOfficial === 'function' ? auOfficial() : []; P.auctions = a.filter(x => x.d && Math.abs(xDays(x.d, D.val)) <= 7).slice(0, 12).map(x => ({ country: x.c, date: x.d, security: xCut(x.sec, 40), status: x.st, tenorY: x.tn, yieldPct: x.y === undefined ? null : x.y, bidToCover: x.btc === undefined ? null : x.btc, tailBp: x.tail === undefined ? null : x.tail })); } catch (e) { /* none */ }
   try { const b = bSummary(); if (b && b.contracts.length) P.treasuryFuturesBasis = b; } catch (e) { /* none */ }
+  try { P.structures = xStdStructs(); } catch (e) { /* none */ }
   return P;
 }
+function xStdStructs() { const list = {}; ['USD', 'EUR', 'GBP', 'INR'].filter(c => D.markets[c]).forEach(c => { const L = [];
+    [['outright', ['2Y']], ['outright', ['5Y']], ['outright', ['10Y']], ['outright', ['30Y']], ['curve', ['2Y', '5Y']], ['curve', ['2Y', '10Y']], ['curve', ['5Y', '30Y']], ['curve', ['10Y', '30Y']], ['fly', ['2Y', '5Y', '10Y']], ['fly', ['5Y', '10Y', '30Y']]].forEach(([k, t]) => { try { const m = xStruct({ ccy: c, kind: k, tenors: t, dv01: 10000 }); L.push({ kind: k, dir: m.dir, tenors: t, levelBp: m.levelBp, carryRoll3mBp: m.carryRoll3mBp }); } catch (e) { /* tenor missing */ } });
+    list[c] = L; });
+  return { note: 'levels and 3-month carry and roll from the desk curves for 10,000 of DV01, in the direction shown (receive, steepener, receive belly); the opposite direction has the opposite carry and roll', list }; }
 
 /* desk tools Claude can call while it thinks */
 function xDir(k, d) { d = String(d || '').toLowerCase(); if (k === 'outright') return d.startsWith('pay') ? 'pay' : 'receive'; if (k === 'curve') return d.startsWith('flat') ? 'flattener' : 'steepener'; return d.startsWith('pay') ? 'pay belly' : 'receive belly'; }
@@ -6108,14 +6137,14 @@ swaption {"type":"swaption","ccy":"USD","index":"OIS","expiry":"3M","tenor":"10Y
 cap/floor {"type":"cap","ccy":"USD","index":"OIS","start":"spot","tenor":"5Y","freqMonths":3,"K":4.0,"isCap":true,"long":true,"notional":50000000}
 rate future {"type":"fut","ccy":"USD","contract":"H7","qty":-20,"px":96.10}
 government bond {"type":"bond","ccy":"USD","curve":"<govt id from DATA>","cpn":4.25,"maturity":"2035-11-15","face":10000000}`;
-function xPrompt(P) {
-  return `You are a senior rates strategist for a small buy-side rates fund. Using only DATA (the fund's own desk analytics, as of ${P.asOf}) and the two desk tools, propose 3 to 6 trade ideas with positive expected P&L over a holding period of 1 week to 3 months.
+function xPrompt(P, tools = true) {
+  return `You are a senior rates strategist for a small buy-side rates fund. Using only DATA (the fund's own desk analytics, as of ${P.asOf})${tools ? ' and the two desk tools' : ''}, propose 3 to 6 trade ideas with positive expected P&L over a holding period of 1 week to 3 months.
 
 Look across: curve (steepeners, flatteners, butterflies), spreads (swap spreads, cross-market), directional duration around data and central-bank meetings, volatility (swaptions or caps rich or cheap), Treasury futures basis, carry and roll, event or policy-meeting trades, and anything else with a positive expected P&L. Rank by expected P&L for the risk taken.
 
 Rules:
 - Ground every idea in specific numbers from DATA (signal scores, carry and roll, vol levels, meeting pricing gaps, data surprises, auction results, fixings). Never invent data. Prefer ideas where signals and carry agree; say plainly when they disagree.
-- For swap structures call structure_metrics first and use its level, legs and carry. Use price_trade for options.
+${tools ? '- For swap structures call structure_metrics first and use its level, legs and carry. Use price_trade for options.' : '- For swap structures use DATA.structures (levels and 3-month carry and roll for standard structures) and the carry tables; say when a level is approximate.'}
 - Size with dv01 in the idea's currency so the whole book stays inside DATA.book.limits; if limits are unknown, keep each idea at or below 10,000 of currency per bp and say so.
 - Target and stop are in bp of the structure's level (vol bp for vol ideas). A stop wider than the target needs conviction 3 and a reason.
 - Respect the existing book (DATA.book) and open paper ideas (DATA.paperIdeas): do not duplicate them; flag ideas that hedge the book.
@@ -6141,12 +6170,13 @@ function xClean(o) { if (!o || !Array.isArray(o.ideas)) return null;
 function xParse(text) { const s = String(text || ''), a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return xClean(JSON.parse(s.slice(a, b + 1))); } catch (e) { return null; } }
 function xSavePack(P) { if (!IDX.db) return; try { IDX.db.doc('idpack/latest').set(P).then(() => { IDX.packAt = Date.now(); }, () => {}); } catch (e) { /* offline */ } }
 async function xGenerate() { if (IDX.busy) return; const s = IDX.sample;
-  if (!s) { IDX.status = 'Claude is only available in the Claude version of Rates Desk.'; xIdeasUi(); return; }
+  if (!s) { IDX.status = 'Claude is available in the Claude version of Rates Desk, or from your laptop server at http://localhost:8787.'; xIdeasUi(); return; }
   IDX.busy = true; IDX.ab = new AbortController(); IDX.status = 'Collecting the desk data…'; xIdeasUi();
   let P; try { P = xPack(); } catch (e) { IDX.busy = false; IDX.status = 'Could not collect the data: ' + e.message; xIdeasUi(); return; }
   xSavePack(P); const deep = !!V('ix-deep');
   try { IDX.status = 'Claude is reading the data…'; xIdeasStatus();
-    const r = await s(xPrompt(P), { modelTier: deep ? 'complex' : 'default', tools: XTOOLS, signal: IDX.ab.signal, onText: ({ text }) => { IDX.status = text && !/^Thinking/.test(text) ? `Claude is writing (${text.length} characters)…` : 'Claude is thinking and checking numbers with the desk tools…'; xIdeasStatus(); } });
+    const local = !!s.local; if (local) IDX.status = 'Claude Code on your laptop is reading the data (about a minute)…', xIdeasStatus();
+    const r = await s(xPrompt(P, !local), { modelTier: deep ? 'complex' : 'default', ...(local ? {} : { tools: XTOOLS }), signal: IDX.ab.signal, onText: ({ text }) => { IDX.status = text && !/^Thinking/.test(text) ? `Claude is writing (${text.length} characters)…` : 'Claude is thinking and checking numbers with the desk tools…'; xIdeasStatus(); } });
     const o = xParse(r && r.text); if (!o || !o.ideas.length) throw new Error('the reply was not in the expected format' + (r && r.truncated ? ' (it was cut off)' : ''));
     o.at = new Date().toISOString(); o.src = 'live'; o.tier = deep ? 'deep' : 'standard'; o.packAt = P.at; D.cIdeas = o; dsave();
     IDX.status = `${o.ideas.length} ideas from Claude at ${o.at.slice(11, 16)} UTC.`; }
@@ -6171,7 +6201,7 @@ function xLegText(l) { try { return xLeg(l).label; } catch (e) { return `${l.typ
 function xList(o, src, head) { if (!o) return ''; const when = o.at ? `${o.at.slice(0, 10)} ${o.at.slice(11, 16)} UTC` : o.asOf || '';
   return `<h3>${esc(head)} <span class="note">${esc(when)}${o.tier ? ` · ${esc(o.tier)}` : ''}${o.packAt ? ` · desk data from ${esc(String(o.packAt).slice(0, 16).replace('T', ' '))}` : ''}</span></h3>${o.marketRead ? `<p>${esc(o.marketRead)}</p>` : ''}
   ${o.ideas.map((i, n) => xCard(i, n, src)).join('')}${o.watch.length ? `<p class="note"><b>Watch:</b> ${esc(o.watch.join('; '))}</p>` : ''}${o.dataGaps.length ? `<p class="note"><b>Data gaps:</b> ${esc(o.dataGaps.join('; '))}</p>` : ''}`; }
-function xIdeasStatus() { const el = $('ix-st'); if (el) el.textContent = IDX.status || (IDX.sample === null ? 'Generate works in the Claude version of Rates Desk; the public site shows the desk only.' : ''); }
+function xIdeasStatus() { const el = $('ix-st'); if (el) el.textContent = IDX.status || (IDX.sample === null ? 'Generate works in the Claude version of Rates Desk, or when Rates Desk runs from your laptop server (http://localhost:8787); the public site shows the desk only.' : ''); }
 function xIdeasUi() { if (!$('ix-go')) return; $('ix-go').disabled = IDX.busy || IDX.sample === null; $('ix-stop').hidden = !IDX.busy; xIdeasStatus();
   const tr = (D.ideas || []).filter(i => i.src === 'claude'), cl = tr.filter(i => i.closed), w = cl.filter(i => i.closed.pnl > 0).length;
   $('ix-live').innerHTML = D.cIdeas ? xList(xClean(D.cIdeas), 'live', 'Latest ideas you generated') : '';
@@ -6289,15 +6319,17 @@ function orvMerge() { const all = [ORV.file, ...ORV.runs].filter(Boolean).sort((
 M.orv = {
   title: 'Independent revaluation',
   html: () => `<div class="head2"><div><h2>Independent revaluation (ORE)</h2><p class="lede">Each night ORE, the Open Source Risk Engine built on QuantLib, rebuilds the overnight curves from the desk's own quotes and reprices the book on its own. Product Control compares its numbers with the desk's, trade by trade, the way a bank's risk engine checks the front office. The book is sent automatically when you lock the day.</p></div><div class="kpis" id="ov-kpi"></div></div>
-  <div class="row"><button type="button" class="b" id="ov-send">Send today's book to the overnight run</button><button type="button" class="b g" id="ov-dl">Download the book file</button><label class="b g" for="ov-up" style="cursor:pointer">Load a results file<input type="file" id="ov-up" accept=".json,application/json" hidden></label></div>
+  <div class="row"><button type="button" class="b" id="ov-send">Send today's book to the overnight run</button><button type="button" class="b g" id="ov-dl">Download the book file</button><button type="button" class="b g" id="ov-run" hidden>Run ORE on the laptop now</button><label class="b g" for="ov-up" style="cursor:pointer">Load a results file<input type="file" id="ov-up" accept=".json,application/json" hidden></label></div>
   <p class="note" id="ov-st" role="status"></p><h3>Trade by trade</h3><div class="scroll"><table class="stack" id="ov-t"></table></div>
   <h3>Stress: the covered trades fully repriced (USD)</h3><div class="scroll"><table class="stack" id="ov-s"></table></div><div id="ov-nc"></div><p class="note" id="ov-fn"></p>`,
-  init() { $('ov-send').addEventListener('click', () => { const B = borSend('sent by hand'); if (B) jToast(`Book sent: ${B.tr.length} trades for ORE, ${B.nc.length} not covered yet.`); });
+  init() { if (RDL) { $('ov-run').hidden = false; $('ov-run').addEventListener('click', async () => { const B = borSend('sent by hand before a laptop run'); if (!B) return; $('ov-st').textContent = 'ORE is running on your laptop…'; await new Promise(r => setTimeout(r, 1500));
+      try { const o = await RDL.api('/api/ore', { method: 'POST', body: '{}' }); if (orvOk(o)) { ORV.file = o; orvMerge(); } this.run(); jToast(`ORE priced ${o.trades.length} trades on your laptop.`); } catch (e) { $('ov-st').textContent = 'ORE run failed: ' + e.message; } }); }
+    $('ov-send').addEventListener('click', () => { const B = borSend('sent by hand'); if (B) jToast(`Book sent: ${B.tr.length} trades for ORE, ${B.nc.length} not covered yet.`); });
     $('ov-dl').addEventListener('click', () => { try { const B = borBuild(); jSave(`rates_desk_book_${B.asOf}.json`, JSON.stringify(B)); } catch (e) { jToast(e.message); } });
     $('ov-up').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const o = JSON.parse(await f.text()); if (!orvOk(o)) throw new Error('this is not a complete ORE results file from ore_reval.py'); ORV.file = o; orvMerge(); this.run(); jToast('ORE results loaded.'); } catch (err) { jToast(err.message); } e.target.value = ''; });
     $('ov-t').addEventListener('click', e => { const b = e.target.closest('button[data-acc]'); if (!b || !ORV.M || !jNeed('pc', 'Accepting a revaluation difference')) return; const why = ($('oa-' + b.dataset.acc) || {}).value || ''; if (!why.trim()) { jToast('Give the reason for accepting the difference.'); return; }
       D.orvAcc = D.orvAcc || {}; (D.orvAcc[ORV.M.at] = D.orvAcc[ORV.M.at] || {})[b.dataset.acc] = { why: why.trim(), by: D.role, ts: jNow() }; audit('orv-accept', b.dataset.acc, why.trim()); dsave(); this.run(); }); },
-  run() { const o = ORV.M, sent = D.borSent || []; $('ov-st').textContent = ORV.db ? (sent.length ? `Last book sent ${sent[sent.length - 1].at.slice(0, 16).replace('T', ' ')} UTC for ${sent[sent.length - 1].asOf}.` : 'No book sent yet: lock the day or press Send.') : 'Overnight runs need the Claude version; here you can download the book file, run tools/ore_reval.py on your laptop, and load the results.';
+  run() { const o = ORV.M, sent = D.borSent || []; $('ov-st').textContent = ORV.db ? (RDL ? 'Laptop server: ORE runs here each night, or press Run ORE now. ' : '') + (sent.length ? `Last book sent ${sent[sent.length - 1].at.slice(0, 16).replace('T', ' ')} UTC for ${sent[sent.length - 1].asOf}.` : 'No book sent yet: lock the day or press Send.') : 'Overnight runs need the Claude version or the laptop server; here you can download the book file, run tools/ore_reval.py on your laptop, and load the results.';
     if (!o) { $('ov-kpi').innerHTML = kpi('Last ORE run', '—', '', 'none yet'); $('ov-t').innerHTML = ''; $('ov-s').innerHTML = ''; $('ov-nc').innerHTML = ''; $('ov-fn').textContent = 'The first results appear the morning after the book is sent.'; return; }
     const bor = sent.find(x => x.at === o.borAt) || sent[sent.length - 1], dm = new Map((bor ? bor.tr : []).map(x => [x[0], x])), acc = (D.orvAcc || {})[o.at] || {}, rows = []; let n = 0, brk = 0, rev = 0, dsum = 0;
     o.trades.forEach(([id, pv, dv]) => { const d = dm.get(id); if (!d) return; n++; const diff = pv - d[1], tol = Math.max(500, 0.25 * Math.abs(d[2] || 0)), opt = d[4] === 'swaption', ok = Math.abs(diff) <= tol, ac = acc[id];
@@ -6471,6 +6503,18 @@ function strataRows() { const rows = [], calSame = { TARGET: 'EUTA', GBLO: 'GBLO
     <h3>Further overnight markets from Strata</h3><p class="note">Ready for a new market: index definitions and, where Strata has one, the standard overnight swap. Adding a live desk market also needs daily curve quotes, which are not published free.</p><div class="scroll"><table class="stack" id="cv-st-n"></table></div>
     <p class="note">Reference data from OpenGamma Strata (github.com/OpenGamma/Strata), Copyright (C) 2009 - present by OpenGamma Inc. and the OpenGamma group of companies, licensed under the Apache License, Version 2.0.</p></section>`;
   M.conventions.run = function () { if (r0) r0.call(this); try { table('cv-st-t', ['Ccy', 'Setting', 'Desk', 'Strata', 'Check', 'Note'], strataRows(), 'stack'); table('cv-st-n', ['Ccy', 'Index', 'Day count', 'Fixing calendar', 'Published days later', 'Standard swap'], STRATA_NEW.map(r => r.map(x => esc(String(x)))), 'stack'); } catch (e) { /* page not ready */ } }; }
+
+/* ---------- Desk backup: move the desk between the Claude version, the laptop server and the public site ---------- */
+{ const h0 = M.data.html, i0 = M.data.init; let pending = null;
+  M.data.html = () => h0() + `<section id="bk-io"><h3>Back up or move your desk</h3><p class="note">Download a backup of this desk (book, end-of-day closes, ideas, settings) and restore it in another copy of Rates Desk, for example from the Claude version into your laptop server. Restoring replaces the desk on this screen.</p>
+    <div class="row"><button type="button" class="b" id="io-dl">Download desk backup</button><label class="b g" for="io-up" style="cursor:pointer">Choose a backup to restore<input type="file" id="io-up" accept=".json,application/json" hidden></label><button type="button" class="b" id="io-go" hidden>Replace this desk</button></div><p class="note" id="io-msg" role="status"></p></section>`;
+  M.data.init = function () { i0.call(this);
+    $('io-dl').addEventListener('click', () => jSave(`rates_desk_backup_${D.val}.json`, JSON.stringify({ kind: 'rates-desk-backup', at: new Date().toISOString(), D })));
+    $('io-up').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; pending = null; $('io-go').hidden = true; if (!f) return;
+      try { const o = JSON.parse(await f.text()), s = o && o.kind === 'rates-desk-backup' ? o.D : null; if (!s || !Array.isArray(s.book) || !s.markets) throw new Error('This is not a Rates Desk backup file.');
+        pending = o; $('io-go').hidden = false; $('io-msg').textContent = `Backup from ${String(o.at).slice(0, 16).replace('T', ' ')} UTC with ${s.book.length} trades. Press "Replace this desk" to restore it.`; } catch (err) { $('io-msg').textContent = err.message; } });
+    $('io-go').addEventListener('click', () => { if (!pending) return; const o = pending; pending = null; $('io-go').hidden = true; Object.keys(D).forEach(k => { delete D[k]; }); Object.assign(D, o.D);
+      try { audit('restore', '', `desk restored from a backup made ${o.at}`); } catch (e) { /* audit not ready */ } dsave(); $('io-msg').textContent = 'Restored. Reloading…'; setTimeout(() => location.reload(), 900); }); }; }
 
 boot();
 
