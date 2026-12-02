@@ -1,0 +1,31 @@
+/* ---------- Conventions checked against OpenGamma Strata's reference data (Apache License 2.0) ---------- */
+const STRATA = { USD: { ix: 'USD-SOFR', dc: 'ACT/360', cal: 'USGS', pub: 1, sw: { dc: 'ACT/360', m: 12, pay: 2, spot: 2 } }, EUR: { ix: 'EUR-ESTR', dc: 'ACT/360', cal: 'EUTA', pub: 1, sw: { dc: 'ACT/360', m: 12, pay: 2, spot: 2 } },
+  GBP: { ix: 'GBP-SONIA', dc: 'ACT/365F', cal: 'GBLO', pub: 1, sw: { dc: 'ACT/365F', m: 12, pay: 0, spot: 0 } }, INR: { ix: 'INR-OMIBOR', dc: 'ACT/365F', cal: 'INMU', pub: 0, sw: null } };
+const STRATA_NEW = [['JPY', 'JPY-TONAR', 'ACT/365F', 'JPTO (Tokyo)', 1, 'Annual fixed, ACT/365F, spot 2 days, payment lag 2 days'], ['CHF', 'CHF-SARON', 'ACT/360', 'CHZU (Zurich)', 0, 'Annual fixed, ACT/360, spot 2 days, payment lag 2 days'],
+  ['AUD', 'AUD-AONIA', 'ACT/365F', 'AUSY (Sydney)', 0, 'index only in Strata'], ['CAD', 'CAD-CORRA', 'ACT/365F', 'CATO (Toronto)', 1, 'index only in Strata'], ['NZD', 'NZD-NZIONA', 'ACT/365F', 'NZAU + NZWE', 0, 'index only in Strata'], ['SEK', 'SEK-SWESTR', 'ACT/360', 'SEST (Stockholm), rate effective one day later', 0, 'index only in Strata']];
+function strataRows() { const rows = [], calSame = { TARGET: 'EUTA', GBLO: 'GBLO', INMU: 'INMU' };
+  Object.entries(STRATA).forEach(([c, s]) => { const mk = D.markets[c]; if (!mk) return; const o = mk.ois, ok = x => x ? okTag('same') : '<span class="chip pending">differs</span>';
+    const add = (what, desk, st, same, note = '') => rows.push([esc(c), esc(what), esc(String(desk)), esc(String(st)), st === '—' ? '<span class="note">no Strata standard</span>' : ok(same), esc(note)]);
+    add('Overnight rate day count', o.dc, s.dc, o.dc === s.dc);
+    add('Holiday calendar', mk.cal, s.cal, calSame[mk.cal] === s.cal || (mk.cal === 'USNY' && s.cal === 'USGS'), mk.cal === 'USNY' ? 'SOFR uses the SIFMA calendar (USGS); the desk\'s New York calendar also closes on Good Friday, Columbus Day and Veterans Day, so schedules agree' : mk.cal === 'TARGET' ? 'same calendar, different code' : '');
+    if (!s.sw) { add('Swap conventions', `fixed every ${o.fixedMonths} months, spot ${o.spotLag}, pay lag ${o.payLag}`, '—', false, 'Strata defines the index but no standard INR overnight swap'); return; }
+    add('Fixed leg day count', o.fixedDC, s.sw.dc, o.fixedDC === s.sw.dc); add('Fixed leg frequency (months)', o.fixedMonths, s.sw.m, +o.fixedMonths === s.sw.m);
+    add('Spot lag (business days)', o.spotLag, s.sw.spot, +o.spotLag === s.sw.spot); add('Payment lag (business days)', o.payLag, s.sw.pay, +o.payLag === s.sw.pay, c === 'EUR' && +o.payLag === 1 ? 'the desk follows LCH\'s cleared €STR swaps, which pay one day after the period end; Strata\'s standard uses two' : ''); });
+  return rows; }
+{ const h0 = M.conventions.html, r0 = M.conventions.run;
+  M.conventions.html = () => h0() + `<section id="cv-st"><h3>Desk conventions checked against OpenGamma Strata</h3><p class="lede">Strata is OpenGamma's open-source market-risk library, used by banks and clearing houses. Its reference data for overnight indices and standard overnight swaps is a second opinion on the desk's settings.</p><div class="scroll"><table class="stack" id="cv-st-t"></table></div>
+    <h3>Further overnight markets from Strata</h3><p class="note">Ready for a new market: index definitions and, where Strata has one, the standard overnight swap. Adding a live desk market also needs daily curve quotes, which are not published free.</p><div class="scroll"><table class="stack" id="cv-st-n"></table></div>
+    <p class="note">Reference data from OpenGamma Strata (github.com/OpenGamma/Strata), Copyright (C) 2009 - present by OpenGamma Inc. and the OpenGamma group of companies, licensed under the Apache License, Version 2.0.</p></section>`;
+  M.conventions.run = function () { if (r0) r0.call(this); try { table('cv-st-t', ['Ccy', 'Setting', 'Desk', 'Strata', 'Check', 'Note'], strataRows(), 'stack'); table('cv-st-n', ['Ccy', 'Index', 'Day count', 'Fixing calendar', 'Published days later', 'Standard swap'], STRATA_NEW.map(r => r.map(x => esc(String(x)))), 'stack'); } catch (e) { /* page not ready */ } }; }
+
+/* ---------- Desk backup: move the desk between the Claude version, the laptop server and the public site ---------- */
+{ const h0 = M.data.html, i0 = M.data.init; let pending = null;
+  M.data.html = () => h0() + `<section id="bk-io"><h3>Back up or move your desk</h3><p class="note">Download a backup of this desk (book, end-of-day closes, ideas, settings) and restore it in another copy of Rates Desk, for example from the Claude version into your laptop server. Restoring replaces the desk on this screen.</p>
+    <div class="row"><button type="button" class="b" id="io-dl">Download desk backup</button><label class="b g" for="io-up" style="cursor:pointer">Choose a backup to restore<input type="file" id="io-up" accept=".json,application/json" hidden></label><button type="button" class="b" id="io-go" hidden>Replace this desk</button></div><p class="note" id="io-msg" role="status"></p></section>`;
+  M.data.init = function () { i0.call(this);
+    $('io-dl').addEventListener('click', () => jSave(`rates_desk_backup_${D.val}.json`, JSON.stringify({ kind: 'rates-desk-backup', at: new Date().toISOString(), D })));
+    $('io-up').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; pending = null; $('io-go').hidden = true; if (!f) return;
+      try { const o = JSON.parse(await f.text()), s = o && o.kind === 'rates-desk-backup' ? o.D : null; if (!s || !Array.isArray(s.book) || !s.markets) throw new Error('This is not a Rates Desk backup file.');
+        pending = o; $('io-go').hidden = false; $('io-msg').textContent = `Backup from ${String(o.at).slice(0, 16).replace('T', ' ')} UTC with ${s.book.length} trades. Press "Replace this desk" to restore it.`; } catch (err) { $('io-msg').textContent = err.message; } });
+    $('io-go').addEventListener('click', () => { if (!pending) return; const o = pending; pending = null; $('io-go').hidden = true; Object.keys(D).forEach(k => { delete D[k]; }); Object.assign(D, o.D);
+      try { audit('restore', '', `desk restored from a backup made ${o.at}`); } catch (e) { /* audit not ready */ } dsave(); $('io-msg').textContent = 'Restored. Reloading…'; setTimeout(() => location.reload(), 900); }); }; }
