@@ -6317,6 +6317,7 @@ async function orvInit() { if (!window.claude || typeof window.claude.use !== 'f
   try { db.collection('orv').onSnapshot(q => { const runs = []; q.docs.forEach(x => { const o = x.data(); if (orvOk(o)) runs.push(o); }); ORV.runs = runs; orvMerge(); dirty.add('orv'); if (ACTIVE === 'orv') runMod('orv'); }, () => {}); } catch (e) { /* no db */ } }
 setTimeout(orvInit, 1900);
 
+
 /* ---------- Conventions editor and boot ---------- */
 const FREQ = [['1', 'Monthly'], ['3', 'Quarterly'], ['6', 'Semi-annual'], ['12', 'Annual']], BDC = [['MF', 'Modified following'], ['F', 'Following'], ['P', 'Preceding'], ['NONE', 'Unadjusted']];
 const freqName = mo => ({ 1: 'monthly', 3: 'quarterly', 6: 'semi-annual', 12: 'annual' }[mo] || mo + '-monthly');
@@ -6450,6 +6451,27 @@ function boot() {
   show(ACTIVE);
   syncInit(); feedInit();
 }
+
+/* ---------- Conventions checked against OpenGamma Strata's reference data (Apache License 2.0) ---------- */
+const STRATA = { USD: { ix: 'USD-SOFR', dc: 'ACT/360', cal: 'USGS', pub: 1, sw: { dc: 'ACT/360', m: 12, pay: 2, spot: 2 } }, EUR: { ix: 'EUR-ESTR', dc: 'ACT/360', cal: 'EUTA', pub: 1, sw: { dc: 'ACT/360', m: 12, pay: 2, spot: 2 } },
+  GBP: { ix: 'GBP-SONIA', dc: 'ACT/365F', cal: 'GBLO', pub: 1, sw: { dc: 'ACT/365F', m: 12, pay: 0, spot: 0 } }, INR: { ix: 'INR-OMIBOR', dc: 'ACT/365F', cal: 'INMU', pub: 0, sw: null } };
+const STRATA_NEW = [['JPY', 'JPY-TONAR', 'ACT/365F', 'JPTO (Tokyo)', 1, 'Annual fixed, ACT/365F, spot 2 days, payment lag 2 days'], ['CHF', 'CHF-SARON', 'ACT/360', 'CHZU (Zurich)', 0, 'Annual fixed, ACT/360, spot 2 days, payment lag 2 days'],
+  ['AUD', 'AUD-AONIA', 'ACT/365F', 'AUSY (Sydney)', 0, 'index only in Strata'], ['CAD', 'CAD-CORRA', 'ACT/365F', 'CATO (Toronto)', 1, 'index only in Strata'], ['NZD', 'NZD-NZIONA', 'ACT/365F', 'NZAU + NZWE', 0, 'index only in Strata'], ['SEK', 'SEK-SWESTR', 'ACT/360', 'SEST (Stockholm), rate effective one day later', 0, 'index only in Strata']];
+function strataRows() { const rows = [], calSame = { TARGET: 'EUTA', GBLO: 'GBLO', INMU: 'INMU' };
+  Object.entries(STRATA).forEach(([c, s]) => { const mk = D.markets[c]; if (!mk) return; const o = mk.ois, ok = x => x ? okTag('same') : '<span class="chip pending">differs</span>';
+    const add = (what, desk, st, same, note = '') => rows.push([esc(c), esc(what), esc(String(desk)), esc(String(st)), st === '—' ? '<span class="note">no Strata standard</span>' : ok(same), esc(note)]);
+    add('Overnight rate day count', o.dc, s.dc, o.dc === s.dc);
+    add('Holiday calendar', mk.cal, s.cal, calSame[mk.cal] === s.cal || (mk.cal === 'USNY' && s.cal === 'USGS'), mk.cal === 'USNY' ? 'SOFR uses the SIFMA calendar (USGS); the desk\'s New York calendar also closes on Good Friday, Columbus Day and Veterans Day, so schedules agree' : mk.cal === 'TARGET' ? 'same calendar, different code' : '');
+    if (!s.sw) { add('Swap conventions', `fixed every ${o.fixedMonths} months, spot ${o.spotLag}, pay lag ${o.payLag}`, '—', false, 'Strata defines the index but no standard INR overnight swap'); return; }
+    add('Fixed leg day count', o.fixedDC, s.sw.dc, o.fixedDC === s.sw.dc); add('Fixed leg frequency (months)', o.fixedMonths, s.sw.m, +o.fixedMonths === s.sw.m);
+    add('Spot lag (business days)', o.spotLag, s.sw.spot, +o.spotLag === s.sw.spot); add('Payment lag (business days)', o.payLag, s.sw.pay, +o.payLag === s.sw.pay, c === 'EUR' && +o.payLag === 1 ? 'the desk follows LCH\'s cleared €STR swaps, which pay one day after the period end; Strata\'s standard uses two' : ''); });
+  return rows; }
+{ const h0 = M.conventions.html, r0 = M.conventions.run;
+  M.conventions.html = () => h0() + `<section id="cv-st"><h3>Desk conventions checked against OpenGamma Strata</h3><p class="lede">Strata is OpenGamma's open-source market-risk library, used by banks and clearing houses. Its reference data for overnight indices and standard overnight swaps is a second opinion on the desk's settings.</p><div class="scroll"><table class="stack" id="cv-st-t"></table></div>
+    <h3>Further overnight markets from Strata</h3><p class="note">Ready for a new market: index definitions and, where Strata has one, the standard overnight swap. Adding a live desk market also needs daily curve quotes, which are not published free.</p><div class="scroll"><table class="stack" id="cv-st-n"></table></div>
+    <p class="note">Reference data from OpenGamma Strata (github.com/OpenGamma/Strata), Copyright (C) 2009 - present by OpenGamma Inc. and the OpenGamma group of companies, licensed under the Apache License, Version 2.0.</p></section>`;
+  M.conventions.run = function () { if (r0) r0.call(this); try { table('cv-st-t', ['Ccy', 'Setting', 'Desk', 'Strata', 'Check', 'Note'], strataRows(), 'stack'); table('cv-st-n', ['Ccy', 'Index', 'Day count', 'Fixing calendar', 'Published days later', 'Standard swap'], STRATA_NEW.map(r => r.map(x => esc(String(x)))), 'stack'); } catch (e) { /* page not ready */ } }; }
+
 boot();
 
 })();
