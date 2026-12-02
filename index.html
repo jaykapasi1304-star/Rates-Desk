@@ -252,7 +252,7 @@ a.pill{text-decoration:none;padding:2px 10px;font-size:12px}
 #au-up td:nth-child(-n+3),#au-res td:nth-child(-n+3){text-align:left}
 @media(max-width:600px){.scroll .stack td{padding-left:10px;padding-right:10px}.scroll .stack td a{white-space:nowrap}input,select,textarea{min-height:42px;font-size:16px}button.b{min-height:42px}.clk{display:none}header.top .conv{display:none}}
 @media print{header.top,nav,footer,.row button,button{display:none!important}body{background:#fff;color:#000}.app{display:block}main .panel{display:none}main .panel.on{display:block}.kpi,.fig,.scroll,.card{background:#fff;border-color:#bbb}th{background:#fff;color:#333}}
-</style>
+.xi{border-bottom:1px solid var(--line);margin-bottom:14px;padding-bottom:6px}.ic{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:10px 12px;margin:10px 0}.ic header{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}.ic .lv{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0;font-variant-numeric:tabular-nums}.ic ul{margin:4px 0 6px 18px;padding:0}.ic p{margin:6px 0}.ic .row{display:flex;gap:8px;flex-wrap:wrap}</style>
 </head>
 <body>
 <header class="top">
@@ -3855,9 +3855,9 @@ const dval = () => E.parseDate(D.val);
 let DEV = null, DEVKEY = '', RISK = null, SCN = null, XV = {}, SIMMR = null;
 function applyHol() { R.setExtraHolidays('INMU', (D.hol.INMU || []).filter(x => isFinite(E.parseDate(x)))); }
 function denv() { const key = JSON.stringify([D.val, D.markets, D.hol, D.fixings]); if (key !== DEVKEY) { applyHol(); DEV = R.env(D.markets, dval(), { fixings: D.fixings }); DEVKEY = key; } return DEV; }
-const FUND = ['carry', 'policy', 'rv', 'volrv', 'ideas'];
+const FUND = ['carry', 'basis', 'policy', 'rv', 'volrv', 'ideas'];
 const MKTS = ['calendar', 'news', 'auctions', 'data'];
-const DESK = ['today', 'ws', 'verify', 'confirm', 'settle', 'eod', 'audit', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl', 'usdata'];
+const DESK = ['today', 'ws', 'verify', 'confirm', 'settle', 'eod', 'orv', 'audit', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl', 'usdata'];
 function changed(what) { DEVKEY = ''; RISK = null; SCN = null; XV = {}; SIMMR = null; labResync(); dsave(); DESK.forEach(k => dirty.add(k)); try { renderHeader(); } catch (e) { /* header not ready */ } if (what !== 'quiet') runMod(ACTIVE); }
 const ccyOf = id => D.markets[id] ? id : 'USD';
 const fmtM = (x, ccy, dec = 0) => money(x, ccy, dec);
@@ -4000,6 +4000,7 @@ const FRADEF = { start: '3M', end: '6M', settle: 'fra', index: 'E3M' };
 const PDEF = { settle: 'physical', end: '6M', interp: 'on', index: 'OIS', start: 'spot', tenor: '5Y', K: '', payFixed: 'true', spreadBp: 0, expiry: '1Y', payer: 'true', long: 'true', volBp: '', firstEx: '2Y', a: 3, freqMonths: 3, isCap: 'true', cmsTenor: '10Y', leg: 'swap', contract: 'M7', qty: 10, px: 95.5, curve: '', cpn: 4.5, maturity: '2036-11-15', face: 10e6, zBp: 0, cmsTenor2: '2Y', callPx: 100, oasBp: 50, corr: 0.8 };
 M.pricer = {
   title: 'Pricer',
+  P: { type: 'pr-type', ccy: 'pr-ccy', n: 'pr-n', cp: 'pr-cp', f1: 'pr-f1', f2: 'pr-f2', cvw: 'pr-cvw', pf: 'pf-', pc: 'pc-' },
   html: () => `<div class="head2"><div><h2>Pricer</h2><p class="lede">Price any Desk product on today's curves and vol cube, see its risk and cash flows, then add it to the book. Dates are fixed at the trade date, so the trade ages correctly as the valuation date moves.</p></div><div class="kpis" id="pr-kpi"></div></div>
   <div class="grid"><div><div id="pr-det"></div></div>
   <div><div class="form" id="pr-f0">${fSel('pr-type', 'Product', Object.entries(R.TYPES), 'swap')}${fSel('pr-ccy', 'Currency', [['USD', 'USD'], ['EUR', 'EUR'], ['GBP', 'GBP'], ['INR', 'INR']], 'USD')}${fNum('pr-n', 'Notional', 10000000)}${fSel('pr-cp', 'Counterparty', [], '')}</div>
@@ -4013,49 +4014,49 @@ M.pricer = {
     $('pr-add').addEventListener('click', () => { try { const t = this.trade(true); t.id = 'T' + (D.nextId++); R.ensureBooked(t, D.val); D.book.push(t); $('pr-msg').textContent = `Added ${t.id} to the book.`; changed('quiet'); } catch (e) { $('pr-msg').innerHTML = `<span class="err">${esc(e.message)}</span>`; } });
     this.fields();
   },
-  fields() { const ty = V('pr-type'), c = V('pr-ccy'), mk = D.markets[c], terms = Object.keys(mk.terms || {}).filter(k => mk.curves.some(cv => cv.id === mk.terms[k].curve));
-    const sel = (k, l) => { if (k === 'index') return ty === 'fra' ? fSel('pf-index', l, terms.map(x => [x, mk.terms[x].name]), terms.includes('E3M') ? 'E3M' : terms[0]) : fSel('pf-index', l, [['OIS', `${mk.ois.index} (OIS)`], ...terms.map(x => [x, mk.terms[x].name])], 'OIS');
-      if (k === 'payFixed') return ty === 'fra' ? fSel('pf-payFixed', l, [['true', 'Buy (pay fixed, gain if rates rise)'], ['false', 'Sell (receive fixed)']], 'true') : fSel('pf-payFixed', l, [['true', 'Pay fixed'], ['false', 'Receive fixed']], 'true');
-      if (k === 'settle' && ty === 'fra') return fSel('pf-settle', l, [['fra', 'FRA Discounting (§4.7.2)'], ['yield', 'FRA Yield Discounting (§4.7.5, AUD/NZD style)']], 'fra');
-      if (k === 'interp') return fSel('pf-interp', l, [['on', 'Linear Interpolation (§6.10)'], ['off', 'Index rate over the FRA dates']], 'on');
-      if (k === 'payer') return fSel('pf-payer', l, [['true', 'Payer'], ['false', 'Receiver']], 'true');
-      if (k === 'long') return fSel('pf-long', l, [['true', 'Long (bought)'], ['false', 'Short (sold)']], 'true');
-      if (k === 'isCap') return fSel('pf-isCap', l, [['true', 'Cap'], ['false', 'Floor']], 'true');
-      if (k === 'leg') return fSel('pf-leg', l, [['swap', 'Receive CMS, pay fixed'], ['cap', 'CMS cap'], ['floor', 'CMS floor']], 'swap');
-      if (k === 'curve') return fSel('pf-curve', l, mk.curves.filter(x => x.role === 'govt').map(x => [x.id, x.label]), '');
-      if (k === 'settle') return fSel('pf-settle', l, R.SETTLE, 'physical');
+  fields() { const ty = V(this.P.type), c = V(this.P.ccy), mk = D.markets[c], terms = Object.keys(mk.terms || {}).filter(k => mk.curves.some(cv => cv.id === mk.terms[k].curve));
+    const sel = (k, l) => { if (k === 'index') return ty === 'fra' ? fSel(this.P.pf + 'index', l, terms.map(x => [x, mk.terms[x].name]), terms.includes('E3M') ? 'E3M' : terms[0]) : fSel(this.P.pf + 'index', l, [['OIS', `${mk.ois.index} (OIS)`], ...terms.map(x => [x, mk.terms[x].name])], 'OIS');
+      if (k === 'payFixed') return ty === 'fra' ? fSel(this.P.pf + 'payFixed', l, [['true', 'Buy (pay fixed, gain if rates rise)'], ['false', 'Sell (receive fixed)']], 'true') : fSel(this.P.pf + 'payFixed', l, [['true', 'Pay fixed'], ['false', 'Receive fixed']], 'true');
+      if (k === 'settle' && ty === 'fra') return fSel(this.P.pf + 'settle', l, [['fra', 'FRA Discounting (§4.7.2)'], ['yield', 'FRA Yield Discounting (§4.7.5, AUD/NZD style)']], 'fra');
+      if (k === 'interp') return fSel(this.P.pf + 'interp', l, [['on', 'Linear Interpolation (§6.10)'], ['off', 'Index rate over the FRA dates']], 'on');
+      if (k === 'payer') return fSel(this.P.pf + 'payer', l, [['true', 'Payer'], ['false', 'Receiver']], 'true');
+      if (k === 'long') return fSel(this.P.pf + 'long', l, [['true', 'Long (bought)'], ['false', 'Short (sold)']], 'true');
+      if (k === 'isCap') return fSel(this.P.pf + 'isCap', l, [['true', 'Cap'], ['false', 'Floor']], 'true');
+      if (k === 'leg') return fSel(this.P.pf + 'leg', l, [['swap', 'Receive CMS, pay fixed'], ['cap', 'CMS cap'], ['floor', 'CMS floor']], 'swap');
+      if (k === 'curve') return fSel(this.P.pf + 'curve', l, mk.curves.filter(x => x.role === 'govt').map(x => [x.id, x.label]), '');
+      if (k === 'settle') return fSel(this.P.pf + 'settle', l, R.SETTLE, 'physical');
       return null; };
     this.convFields(ty, mk);
     const TXT = ['start', 'end', 'tenor', 'expiry', 'firstEx', 'cmsTenor', 'cmsTenor2', 'contract', 'maturity'], dv = k => ty === 'fra' && FRADEF[k] !== undefined ? FRADEF[k] : PDEF[k];
-    if (ty === 'fra' && !terms.length) { $('pr-f1').innerHTML = `<p class="err">FRAs settle on a term rate such as EURIBOR; ${c} has no term-rate index here. Choose EUR.</p>`; this.convFields(ty, mk); return; }
-    $('pr-f1').innerHTML = PFIELDS[ty].map(([k, l, u]) => sel(k, l) || (TXT.includes(k) ? `<label class="f" for="pf-${k}"><span>${l}</span><input id="pf-${k}" value="${esc(dv(k))}"></label>` : fNum('pf-' + k, l, PDEF[k], { u }))).join('');
-    if (ty === 'fut' && !mk.fut) $('pr-f1').innerHTML += `<p class="err">No listed rate future set up for ${c}.</p>`;
-    PFIELDS[ty].forEach(([k]) => { if (TXT.includes(k)) I['pf-' + k] = 't'; });
-    $('pr-cp').innerHTML = `<option value="">None (exchange or held security)</option>` + D.cptys.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''); },
+    if (ty === 'fra' && !terms.length) { $(this.P.f1).innerHTML = `<p class="err">FRAs settle on a term rate such as EURIBOR; ${c} has no term-rate index here. Choose EUR.</p>`; this.convFields(ty, mk); return; }
+    $(this.P.f1).innerHTML = PFIELDS[ty].map(([k, l, u]) => sel(k, l) || (TXT.includes(k) ? `<label class="f" for="${this.P.pf}${k}"><span>${l}</span><input id="${this.P.pf}${k}" value="${esc(dv(k))}"></label>` : fNum(this.P.pf + k, l, PDEF[k], { u }))).join('');
+    if (ty === 'fut' && !mk.fut) $(this.P.f1).innerHTML += `<p class="err">No listed rate future set up for ${c}.</p>`;
+    PFIELDS[ty].forEach(([k]) => { if (TXT.includes(k)) I[this.P.pf + k] = 't'; });
+    $(this.P.cp).innerHTML = `<option value="">None (exchange or held security)</option>` + D.cptys.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(''); },
   convFields(ty, mk) { // trade-level conventions; blank = the market convention on the Curves tab
-    const w = $('pr-cvw'); if (!w) return; w.hidden = !(ty === 'swap' || ty === 'swaption'); if (w.hidden) { $('pr-f2').innerHTML = ''; return; }
+    const w = $(this.P.cvw); if (!w) return; w.hidden = !(ty === 'swap' || ty === 'swaption'); if (w.hidden) { $(this.P.f2).innerHTML = ''; return; }
     const per = [['', 'Market'], ['1', '1 month'], ['3', '3 months'], ['6', '6 months'], ['12', '12 months']];
-    const f = [fSel('pc-fixM', 'Fixed leg period', per, ''), fSel('pc-fixDC', 'Fixed Day Count Fraction (§4.6)', [['', 'Market'], ...R.DCFS], '')];
-    if (ty === 'swap') f.push(fSel('pc-fltM', 'Overnight leg period', [['', 'Same as fixed'], ...per.slice(1)], ''), fNum('pc-payLag', 'Delayed Payment (business days, §3.1.9)', '', { ph: 'market' }),
-      fSel('pc-bdc', 'Business Day Convention (§3.1.12)', [['', 'Market'], ['MF', 'Modified Following'], ['F', 'Following'], ['P', 'Preceding'], ['NONE', 'No Adjustment']], ''),
-      fSel('pc-on', 'Overnight rate method (§7.3, §7.4)', R.ON_METHODS.map(([v, l]) => [v, v === 'comp' ? 'Standard (no lookback)' : l.replace(/^with /, '')]), 'comp'),
-      fSel('pc-avg', 'Compounding or averaging', [['comp', 'Compounding'], ['avg', 'Averaging (arithmetic)']], 'comp'), fNum('pc-L', 'Lookback / shift / lockout days', 5, { hint: 'ISDA fallback is 5' }),
-      fSel('pc-round', 'Rounding (§4.8)', [['', 'Off'], ['on', 'Rates to 0.00001%, amounts to 0.01']], ''),
-      fSel('pc-stub', 'Short first period on a term rate', [['', 'Linear Interpolation (§6.10)'], ['curve', 'Index curve over the period']], ''));
-    else f.push(fNum('pc-tsrA', 'Mean reversion for cash settlement', 3, { u: '%', hint: 'Par Yield Curve only' }));
-    $('pr-f2').innerHTML = f.join(''); },
+    const f = [fSel(this.P.pc + 'fixM', 'Fixed leg period', per, ''), fSel(this.P.pc + 'fixDC', 'Fixed Day Count Fraction (§4.6)', [['', 'Market'], ...R.DCFS], '')];
+    if (ty === 'swap') f.push(fSel(this.P.pc + 'fltM', 'Overnight leg period', [['', 'Same as fixed'], ...per.slice(1)], ''), fNum(this.P.pc + 'payLag', 'Delayed Payment (business days, §3.1.9)', '', { ph: 'market' }),
+      fSel(this.P.pc + 'bdc', 'Business Day Convention (§3.1.12)', [['', 'Market'], ['MF', 'Modified Following'], ['F', 'Following'], ['P', 'Preceding'], ['NONE', 'No Adjustment']], ''),
+      fSel(this.P.pc + 'on', 'Overnight rate method (§7.3, §7.4)', R.ON_METHODS.map(([v, l]) => [v, v === 'comp' ? 'Standard (no lookback)' : l.replace(/^with /, '')]), 'comp'),
+      fSel(this.P.pc + 'avg', 'Compounding or averaging', [['comp', 'Compounding'], ['avg', 'Averaging (arithmetic)']], 'comp'), fNum(this.P.pc + 'L', 'Lookback / shift / lockout days', 5, { hint: 'ISDA fallback is 5' }),
+      fSel(this.P.pc + 'round', 'Rounding (§4.8)', [['', 'Off'], ['on', 'Rates to 0.00001%, amounts to 0.01']], ''),
+      fSel(this.P.pc + 'stub', 'Short first period on a term rate', [['', 'Linear Interpolation (§6.10)'], ['curve', 'Index curve over the period']], ''));
+    else f.push(fNum(this.P.pc + 'tsrA', 'Mean reversion for cash settlement', 3, { u: '%', hint: 'Par Yield Curve only' }));
+    $(this.P.f2).innerHTML = f.join(''); },
   convOf(ty) { const g = id => { const e = $(id); return e ? e.value.trim() : ''; }, cv = {};
-    if (g('pc-fixM')) cv.fixM = +g('pc-fixM'); if (g('pc-fixDC')) cv.fixDC = g('pc-fixDC');
-    if (ty === 'swap') { if (g('pc-fltM')) cv.fltM = +g('pc-fltM'); if (g('pc-payLag') !== '' && isFinite(+g('pc-payLag'))) cv.payLag = Math.max(0, Math.round(+g('pc-payLag'))); if (g('pc-bdc')) cv.bdc = g('pc-bdc');
-      if (g('pc-on') && g('pc-on') !== 'comp') { cv.on = g('pc-on'); cv.L = g('pc-L') === '' || !isFinite(+g('pc-L')) ? 5 : Math.max(0, Math.round(+g('pc-L'))); }
-      if (g('pc-avg') === 'avg') cv.avg = true; if (g('pc-round') === 'on') cv.round = true; if (g('pc-stub') === 'curve') cv.stub = 'curve'; }
+    if (g(this.P.pc + 'fixM')) cv.fixM = +g(this.P.pc + 'fixM'); if (g(this.P.pc + 'fixDC')) cv.fixDC = g(this.P.pc + 'fixDC');
+    if (ty === 'swap') { if (g(this.P.pc + 'fltM')) cv.fltM = +g(this.P.pc + 'fltM'); if (g(this.P.pc + 'payLag') !== '' && isFinite(+g(this.P.pc + 'payLag'))) cv.payLag = Math.max(0, Math.round(+g(this.P.pc + 'payLag'))); if (g(this.P.pc + 'bdc')) cv.bdc = g(this.P.pc + 'bdc');
+      if (g(this.P.pc + 'on') && g(this.P.pc + 'on') !== 'comp') { cv.on = g(this.P.pc + 'on'); cv.L = g(this.P.pc + 'L') === '' || !isFinite(+g(this.P.pc + 'L')) ? 5 : Math.max(0, Math.round(+g(this.P.pc + 'L'))); }
+      if (g(this.P.pc + 'avg') === 'avg') cv.avg = true; if (g(this.P.pc + 'round') === 'on') cv.round = true; if (g(this.P.pc + 'stub') === 'curve') cv.stub = 'curve'; }
     return Object.keys(cv).length ? cv : null; },
   convLabel(t) { const c = t.conv; if (!c) return ''; const p = [];
     if (c.fixM) p.push(`fixed ${c.fixM}M`); if (c.fixDC) p.push(c.fixDC); if (c.fltM) p.push(`float ${c.fltM}M`); if (c.payLag !== undefined) p.push(`pay +${c.payLag}D`); if (c.bdc) p.push(c.bdc === 'NONE' ? 'unadjusted' : c.bdc);
     if (c.on || c.avg) p.push(`${c.avg ? 'averaging' : 'compounding'}${c.on ? ` ${c.on === 'shift' ? 'obs. shift' : c.on} ${c.L}D` : ''}`); if (c.round) p.push('ISDA rounding'); if (c.stub === 'curve') p.push('stub on curve');
     return p.length ? ' · ' + p.join(', ') : ''; },
-  trade(book) { const ty = V('pr-type'), c = V('pr-ccy'), t = { type: ty, ccy: c, notional: V('pr-n'), cpty: V('pr-cp') || '', tradeDate: D.val };
-    PFIELDS[ty].forEach(([k]) => { const e = $('pf-' + k); if (!e) return; let v = e.value.trim(); if (['payFixed', 'payer', 'long', 'isCap'].includes(k)) v = v === 'true'; else if (['K', 'spreadBp', 'volBp', 'a', 'freqMonths', 'qty', 'px', 'cpn', 'face', 'zBp', 'callPx', 'oasBp', 'corr'].includes(k)) v = v === '' ? NaN : parseFloat(v); t[k] = v; });
+  trade(book) { const ty = V(this.P.type), c = V(this.P.ccy), t = { type: ty, ccy: c, notional: V(this.P.n), cpty: V(this.P.cp) || '', tradeDate: D.val };
+    PFIELDS[ty].forEach(([k]) => { const e = $(this.P.pf + k); if (!e) return; let v = e.value.trim(); if (['payFixed', 'payer', 'long', 'isCap'].includes(k)) v = v === 'true'; else if (['K', 'spreadBp', 'volBp', 'a', 'freqMonths', 'qty', 'px', 'cpn', 'face', 'zBp', 'callPx', 'oasBp', 'corr'].includes(k)) v = v === '' ? NaN : parseFloat(v); t[k] = v; });
     if (isFinite(t.a)) t.a = t.a / 100; else delete t.a;
     if (ty === 'fut') { t.notional = 0; t.qty = t.qty || 0; }
     if (ty === 'bond') { t.notional = t.face; }
@@ -4063,7 +4064,7 @@ M.pricer = {
     if (ty === 'swaption' && !isFinite(t.K)) t.K = 'ATM';
     if (!isFinite(t.volBp)) delete t.volBp;
     if (ty === 'swap' || ty === 'swaption') { const cv = this.convOf(ty); if (cv) t.conv = cv; }
-    if (ty === 'swaption') { if (t.settle === 'physical') delete t.settle; const a = V('pc-tsrA'); if (t.settle === 'pycu' && isFinite(a)) t.tsrA = a / 100; }
+    if (ty === 'swaption') { if (t.settle === 'physical') delete t.settle; const a = V(this.P.pc + 'tsrA'); if (t.settle === 'pycu' && isFinite(a)) t.tsrA = a / 100; }
     if (ty === 'swap' && !isFinite(t.K)) { const ev = denv(), r = R.price({ ...t, K: 0 }, ev); t.K = book ? +(r.par * 100).toFixed(6) : r.par * 100; }
     if ((ty === 'bermudan' || ty === 'cap' || ty === 'cms' || ty === 'cmsso') && !isFinite(t.K)) throw new Error('enter a strike');
     if (ty === 'cmsso' && !(t.corr >= -1 && t.corr <= 1)) throw new Error('correlation must be between −1 and 1');
@@ -5827,18 +5828,23 @@ const jLastEod = (before) => Object.keys(D.eod).filter(d => !before || d < befor
 function jFlash(key, v) { const x = parseFloat(v), p = JWS.prev.get(key); JWS.prev.set(key, x); return p === undefined || p === x ? '' : x > p ? ' fl-up' : ' fl-dn'; }
 M.ws = {
   title: 'Workspace',
-  html: () => `<div class="head2"><div><h2>Trader workspace</h2><p class="lede">Market watch, the blotter and a quick ticket on one screen. <span class="kbd">Ctrl K</span> opens the command menu, <span class="kbd">F2</span> jumps to the ticket.</p></div><div class="kpis" id="ws-kpi"></div></div>
+  html: () => `<div class="head2"><div><h2>Trader workspace</h2><p class="lede">Market watch, the blotter and a ticket for every product on one screen. <span class="kbd">Ctrl K</span> opens the command menu, <span class="kbd">F2</span> jumps to the ticket.</p></div><div class="kpis" id="ws-kpi"></div></div>
   <div class="ws"><section class="mw"><h3>Market watch <span class="note" id="mw-at"></span></h3><div id="mw-b"></div></section>
   <section><h3>Blotter <span class="note" id="bg-n"></span></h3><div class="grid-tools"><input id="bg-q" type="search" placeholder="Search id, product, counterparty" aria-label="Search the blotter"><select id="bg-st" aria-label="Status"><option value="">All statuses</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="confirmed">Confirmed</option><option value="rejected">Rejected</option></select><select id="bg-g" aria-label="Group by"><option value="">No grouping</option><option value="ccy">By currency</option><option value="type">By product</option><option value="wf">By status</option><option value="cpty">By counterparty</option></select></div><div class="scroll"><table class="bg" id="bg-t" tabindex="0"></table></div></section>
-  <section class="tk"><h3>Quick ticket: OIS swap <span class="kbd">F2</span></h3>
-  <div class="form">${fSel('tk-ccy', 'Currency', ['USD', 'EUR', 'GBP', 'INR'].map(c => [c, c]), 'USD')}${fSel('tk-tenor', 'Tenor', Object.keys(JSPR).map(t => [t, t]), '5Y')}${fNum('tk-n', 'Notional (millions)', 10, {})}${fNum('tk-rate', 'Your rate (blank = dealer price)', '', { u: '%' })}</div>
-  <div class="bo"><button type="button" class="pay" id="tk-pay" aria-pressed="true">Pay fixed at offer<b id="tk-of">—</b></button><button type="button" class="rec" id="tk-rec" aria-pressed="false">Receive fixed at bid<b id="tk-bd">—</b></button></div>
-  <div id="tk-out" class="note"></div><button type="button" class="b" id="tk-book">Book trade</button><p class="note">Dealer bid and offer are mid ± an assumed spread by tenor; the trade goes to Middle office for verification.</p></section></div>`,
+  <section class="tk"><h3>Trade ticket <span class="kbd">F2</span></h3>
+  <div class="form">${fSel('tk-prod', 'Product', [['quick', 'OIS swap: quick, at dealer bid or offer'], ...Object.entries(R.TYPES)], 'quick')}</div>
+  <div id="tk-q"><div class="form">${fSel('tk-ccy', 'Currency', ['USD', 'EUR', 'GBP', 'INR'].map(c => [c, c]), 'USD')}${fSel('tk-tenor', 'Tenor', Object.keys(JSPR).map(t => [t, t]), '5Y')}${fNum('tk-n', 'Notional (millions)', 10, {})}${fNum('tk-rate', 'Your rate (blank = dealer price)', '', { u: '%' })}</div>
+  <div class="bo"><button type="button" class="pay" id="tk-pay" aria-pressed="true">Pay fixed at offer<b id="tk-of">—</b></button><button type="button" class="rec" id="tk-rec" aria-pressed="false">Receive fixed at bid<b id="tk-bd">—</b></button></div></div>
+  <div id="tk-full" hidden><div class="form">${fSel('tk-pccy', 'Currency', ['USD', 'EUR', 'GBP', 'INR'].map(c => [c, c]), 'USD')}${fNum('tk-pn', 'Notional', 10000000)}${fSel('tk-pcp', 'Counterparty', [], '')}</div>
+  <div class="form" id="tk-f1" style="margin-top:8px"></div><details class="cv" id="tk-cvw"><summary>Conventions (2021 ISDA Definitions)</summary><div class="form" id="tk-f2"></div></details></div>
+  <div id="tk-out" class="note"></div><button type="button" class="b" id="tk-book">Book trade</button><p class="note" id="tk-fn">Dealer bid and offer are mid ± an assumed spread by tenor; the trade goes to Middle office for verification.</p></section></div>`,
   init() { $('bg-q').addEventListener('input', debounce(() => { JWS.q = $('bg-q').value.trim().toLowerCase(); this.grid(); }, 150)); $('bg-st').addEventListener('change', () => { JWS.st = $('bg-st').value; this.grid(); }); $('bg-g').addEventListener('change', () => { JWS.g = $('bg-g').value; this.grid(); });
     $('bg-t').addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (th) { const k = th.dataset.k; JWS.sort = { k, dir: JWS.sort.k === k ? -JWS.sort.dir : 1 }; this.grid(); return; } const tr = e.target.closest('tr[data-id]'); if (tr) { if (JWS.sel === tr.dataset.id) { BKSEL = tr.dataset.id; go('book'); } else { JWS.sel = tr.dataset.id; this.grid(); } } });
     $('bg-t').addEventListener('keydown', e => { const ids = [...$('bg-t').querySelectorAll('tr[data-id]')].map(r => r.dataset.id); if (!ids.length) return; let i = ids.indexOf(JWS.sel);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); i = Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))); JWS.sel = ids[i]; this.grid(); $('bg-t').focus(); } else if (e.key === 'Enter' && JWS.sel) { BKSEL = JWS.sel; go('book'); } });
     ['tk-ccy', 'tk-tenor', 'tk-n', 'tk-rate'].forEach(id => $(id).addEventListener(id === 'tk-n' || id === 'tk-rate' ? 'input' : 'change', debounce(() => this.ticket(), 120)));
+    $('tk-prod').addEventListener('change', () => this.mode()); $('tk-pccy').addEventListener('change', () => { if (V('tk-prod') !== 'quick') TKP.fields(); this.ticket(); });
+    const fl = debounce(e => { if (e && e.target && ['tk-prod', 'tk-pccy'].includes(e.target.id)) return; this.ticket(); }, 150); $('tk-full').addEventListener('input', fl); $('tk-full').addEventListener('change', fl);
     $('tk-pay').addEventListener('click', () => { JWS.tk.pay = true; this.ticket(); }); $('tk-rec').addEventListener('click', () => { JWS.tk.pay = false; this.ticket(); });
     $('tk-book').addEventListener('click', () => this.book()); },
   run() { this.kpis(); this.watch(); this.grid(); this.ticket(); },
@@ -5868,12 +5874,19 @@ M.ws = {
     $('bg-t').innerHTML = `<thead><tr>${cols.map(([c, h]) => `<th data-k="${c}" aria-sort="${JWS.sort.k === c ? (dir > 0 ? 'ascending' : 'descending') : 'none'}">${h}${JWS.sort.k === c ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${body}</tbody><tfoot><tr><td colspan="8">Total, ${rs.length} trades (rejected left out)</td><td class="num">${short(tot('pv'), 'USD')}</td><td class="num">${short(tot('dv'), 'USD')}</td><td class="num">${short(tot('day'), 'USD')}</td><td></td></tr></tfoot>`;
     $('bg-n').textContent = 'click a row to select, again to open; arrows and Enter work too'; },
   tkTrade(K) { const c = V('tk-ccy') || 'USD', ten = V('tk-tenor') || '5Y', n = (+V('tk-n') || 10) * 1e6; return { type: 'swap', ccy: c, index: 'OIS', start: 'spot', tenor: ten, K, payFixed: JWS.tk.pay, notional: n, cpty: 'Dealer', tradeDate: D.val, label: `${JWS.tk.pay ? 'Pay' : 'Receive'} ${ten} ${c} OIS` }; },
-  ticket() { const ev = denv(); let par = NaN; try { const p = R.price(this.tkTrade(4), ev).par; par = Math.abs(p) < 1 ? p * 100 : p; } catch (e) { par = NaN; }
+  mode() { const full = V('tk-prod') !== 'quick'; $('tk-q').hidden = full; $('tk-full').hidden = !full; if (full) TKP.fields();
+    $('tk-fn').textContent = full ? 'Priced at the desk mid on today\'s curves and vol cube (blank rate or strike = par or at-the-money); the trade goes to Middle office for verification.' : 'Dealer bid and offer are mid ± an assumed spread by tenor; the trade goes to Middle office for verification.'; this.ticket(); },
+  full() { const out = $('tk-out'); try { const t = TKP.trade(false), r = R.price(t, denv()), c = t.ccy, p = [];
+      if (isFinite(r.pv)) p.push(`PV <b class="${r.pv >= 0 ? 'pn' : 'pm'}">${short(r.pv, c)}</b>`); if (isFinite(r.dv01)) p.push(`DV01 ${short(r.dv01, c)} per bp`); if (isFinite(r.vega)) p.push(`vega ${short(r.vega, c)} per bp of vol`);
+      out.innerHTML = `${esc(t.label || t.type)}${p.length ? ' · ' + p.join(' · ') : ''}`; } catch (e) { out.textContent = e.message; } },
+  ticket() { if (V('tk-prod') && V('tk-prod') !== 'quick') return this.full(); const ev = denv(); let par = NaN; try { const p = R.price(this.tkTrade(4), ev).par; par = Math.abs(p) < 1 ? p * 100 : p; } catch (e) { par = NaN; }
     const s = (JSPR[V('tk-tenor')] || 0.4) / 100, bid = par - s, off = par + s; $('tk-of').textContent = isFinite(off) ? off.toFixed(4) + '%' : '—'; $('tk-bd').textContent = isFinite(bid) ? bid.toFixed(4) + '%' : '—';
     $('tk-pay').setAttribute('aria-pressed', String(JWS.tk.pay)); $('tk-rec').setAttribute('aria-pressed', String(!JWS.tk.pay));
     const own = V('tk-rate'), K = isFinite(own) && $('tk-rate').value !== '' ? own : JWS.tk.pay ? off : bid; JWS.tk.K = K; JWS.tk.par = par;
     try { const r = R.price(this.tkTrade(K), ev), c = V('tk-ccy'); $('tk-out').innerHTML = `Mid ${par.toFixed(4)}% · trade at ${K.toFixed(4)}% · PV at that rate <b class="${r.pv >= 0 ? 'pn' : 'pm'}">${short(r.pv, c)}</b> · DV01 ${short(r.dv01, c)} per bp`; } catch (e) { $('tk-out').textContent = e.message; } },
-  book() { if (!jNeed('trader', 'Booking a trade')) return; const K = JWS.tk.K; if (!isFinite(K)) { jToast('No price: check the curve for this currency.'); return; }
+  book() { if (!jNeed('trader', 'Booking a trade')) return;
+    if (V('tk-prod') !== 'quick') { let t; try { t = TKP.trade(true); t.id = 'T' + D.nextId; R.ensureBooked(t, D.val); } catch (e) { jToast(e.message); return; } D.nextId++; D.book.push(t); changed(); jToast(`Booked ${t.id}: ${t.label || t.type}, now pending verification`); return; }
+    const K = JWS.tk.K; if (!isFinite(K)) { jToast('No price: check the curve for this currency.'); return; }
     const t = this.tkTrade(+K.toFixed(4)); t.id = 'T' + (D.nextId++); try { R.ensureBooked(t, D.val); } catch (e) { jToast(e.message); return; } D.book.push(t); changed(); jToast(`Booked ${t.id}: ${t.label} at ${K.toFixed(4)}%, now pending verification`); }
 };
 
@@ -5994,7 +6007,8 @@ M.eod = {
 function jCmds() { const out = []; SECTIONS.forEach(s => s.tabs.filter(t => t[0] !== '|').forEach(t => out.push({ l: navTitle(t), s: s.label, run: () => go(t) })));
   out.push({ l: 'New swap ticket', s: 'F2', run: () => jTicket() }); JROLES.forEach(([k, n]) => out.push({ l: `Switch role: ${n}`, s: 'Role', run: () => setRole(k) }));
   out.push({ l: 'Run the end-of-day close', s: 'Reports', run: () => go('eod') }, { l: 'Recompute risk', s: 'Risk', run: () => { RISK = null; go('risk'); } }); return out; }
-function jTicket() { go('ws'); setTimeout(() => { const el = $('tk-tenor'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); }
+const TKP = Object.assign(Object.create(M.pricer), { P: { type: 'tk-prod', ccy: 'tk-pccy', n: 'tk-pn', cp: 'tk-pcp', f1: 'tk-f1', f2: 'tk-f2', cvw: 'tk-cvw', pf: 'tf-', pc: 'tc-' } });
+function jTicket() { go('ws'); setTimeout(() => { const el = V('tk-prod') === 'quick' ? $('tk-tenor') : $('tk-prod'); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); }
 function jPalette() { let el = $('cmdk'); if (!el) { el = document.createElement('div'); el.id = 'cmdk'; el.innerHTML = '<div class="box" role="dialog" aria-label="Command menu"><input id="cmdk-q" placeholder="Go to a screen or run an action" aria-label="Command"><ul id="cmdk-l"></ul></div>'; document.body.appendChild(el);
     el.addEventListener('click', e => { if (e.target === el) el.classList.remove('on'); const li = e.target.closest('li[data-i]'); if (li) { el.classList.remove('on'); jPalette.items[+li.dataset.i].run(); } });
     $('cmdk-q').addEventListener('input', () => jPalette.draw()); $('cmdk-q').addEventListener('keydown', e => { const n = jPalette.items.length; if (e.key === 'ArrowDown') { jPalette.i = Math.min(n - 1, jPalette.i + 1); jPalette.draw(true); e.preventDefault(); } else if (e.key === 'ArrowUp') { jPalette.i = Math.max(0, jPalette.i - 1); jPalette.draw(true); e.preventDefault(); } else if (e.key === 'Enter' && n) { el.classList.remove('on'); jPalette.items[jPalette.i].run(); } else if (e.key === 'Escape') el.classList.remove('on'); }); }
@@ -6007,6 +6021,301 @@ document.addEventListener('keydown', e => { const typing = /INPUT|TEXTAREA|SELEC
   if (e.key === 'F2') { e.preventDefault(); jTicket(); return; }
   if (e.key === 'Escape') { const el = $('cmdk'); if (el) el.classList.remove('on'); } });
 setTimeout(jRoleBox, 0);
+
+/* ---------- Claude trade ideas: data pack, live call with desk tools, nightly ideas ---------- */
+const IDX = { sample: undefined, db: null, night: null, busy: false, status: '', ab: null, packAt: 0 };
+const XTEN = ['ON', '3M', '6M', '1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '15Y', '20Y', '30Y'];
+const XTYPES = ['curve', 'spread', 'directional', 'volatility', 'basis', 'carry', 'event', 'other'];
+const x2 = (x, d = 2) => (x === null || x === undefined || x === '' || !isFinite(+x)) ? null : +(+x).toFixed(d);
+const xCut = (s, n) => { s = String(s === null || s === undefined ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const xDays = (a, b) => (E.parseDate(a) - E.parseDate(b));
+
+function xPack() {
+  const ev = denv(), P = { v: 1, kind: 'idpack', asOf: D.val, at: new Date().toISOString(), mk: {}, notes: [] };
+  ['USD', 'EUR', 'GBP', 'INR'].filter(c => D.markets[c]).forEach(c => { const mk = D.markets[c], mkt = ev.mkts[c], o = { oisIndex: mk.ois && mk.ois.index };
+    try { const cv = mk.curves.find(x => x.role === 'ois'); o.oisParPct = Object.fromEntries(cv.quotes.filter(q => XTEN.includes(q.tenor)).map(q => [q.tenor, x2(q.rate, 3)])); } catch (e) { /* no OIS curve */ }
+    try { const g = mk.curves.find(x => x.role === 'govt'); if (g) o.govt = { id: g.id, label: g.label, parPct: Object.fromEntries(g.quotes.filter(q => XTEN.includes(q.tenor)).map(q => [q.tenor, x2(q.rate, 3)])) }; } catch (e) { /* none */ }
+    try { const cr = R.carryRoll(mkt, mk, {}), top = a => a.filter(p => isFinite(p.total)).sort((p, q) => Math.abs(q.total) - Math.abs(p.total));
+      o.carryRoll3mBp = { byTenor: Object.fromEntries(cr.rows.map(r => [r.label, x2(r.total, 1)])), pairs: top(cr.pairs).slice(0, 5).map(p => ({ name: p.name, legs: p.legs, bp: x2(p.total, 1) })), flies: top(cr.flies).slice(0, 3).map(p => ({ name: p.name, legs: p.legs, bp: x2(p.total, 1) })) }; } catch (e) { /* none */ }
+    try { const l = []; sigCollect(c, l); o.signals = l.sort((a, b) => b.score - a.score).slice(0, 8).map(s => ({ area: s.area, idea: xCut(s.idea, 90), why: xCut(s.why, 140), score: x2(s.score, 1) })); } catch (e) { /* none */ }
+    try { const v = mk.vol, ei = v.expiries.map((e, i) => [e, i]).filter(([e]) => ['1M', '3M', '6M', '1Y', '2Y', '5Y'].includes(e)), tj = v.tenors.map((t, j) => [t, j]).filter(([t]) => ['1Y', '2Y', '5Y', '10Y', '30Y'].includes(t));
+      o.swaptionAtmNormalVolBp = { illustrative: !!v.illustrative, expiries: ei.map(x => x[0]), tenors: tj.map(x => x[0]), grid: ei.map(([, i]) => tj.map(([, j]) => x2(v.atm[i][j], 0))) }; } catch (e) { /* none */ }
+    try { if (FEED.latest) o.meetings = R.meetingGaps(ev, (FEED.latest.meetings || []).filter(m => m.ccy === c)).map(m => ({ bank: m.bank, date: m.date, curvePricesBp: x2(m.priced, 1), economistsBp: m.expectedBp, marketReportedBp: m.marketBp === undefined ? null : m.marketBp, gapBp: x2(m.gap, 1) })); } catch (e) { /* none */ }
+    o.hasRateHistory = !!(D.hist && D.hist[c]);
+    P.mk[c] = o; });
+  try { const f = {}; ['SOFR', 'EFFR', 'ESTR', 'SONIA'].forEach(k => { const a = ofLast(k), b = ofLast(k, 5); if (a) f[k] = { date: a.d, pct: a.v, ch5dBp: b ? x2((a.v - b.v) * 100, 1) : null }; }); P.fixings = f; } catch (e) { /* none */ }
+  try { if (typeof usLast === 'function') { const u = {}; [['DGS2', '2Y'], ['DGS5', '5Y'], ['DGS10', '10Y'], ['DGS30', '30Y']].forEach(([id, n]) => { const a = usLast('d', id, 0), w = usLast('d', id, 5), m = usLast('d', id, 21); if (a) u[n] = { date: a.d, pct: a.v, ch1wBp: w ? x2((a.v - w.v) * 100, 0) : null, ch1mBp: m ? x2((a.v - m.v) * 100, 0) : null }; }); P.usTreasuryYields = u; } } catch (e) { /* none */ }
+  try { const v = R.value(D.book, ev), v1 = R.value(D.book, R.env(D.markets, dval(), { fixings: D.fixings, shift: () => 1 })), by = {};
+    liveBook().forEach(t => { const a = v.byId[t.id], b = v1.byId[t.id]; if (!a || !b || !isFinite(a.pvUSD) || !isFinite(b.pvUSD)) return; const k = t.ccy; by[k] = by[k] || { trades: 0, pvUSD: 0, dv01USD: 0, products: {} }; by[k].trades++; by[k].pvUSD += a.pvUSD; by[k].dv01USD += b.pvUSD - a.pvUSD; by[k].products[t.type] = (by[k].products[t.type] || 0) + 1; });
+    Object.values(by).forEach(x => { x.pvUSD = Math.round(x.pvUSD); x.dv01USD = Math.round(x.dv01USD); });
+    P.book = { trades: liveBook().length, byCcy: by, dv01Means: 'USD change if every curve rises 1 bp; negative = long duration' }; } catch (e) { P.notes.push('book value unavailable'); P.book = {}; }
+  try { if (RISK) P.book.limits = xLimits().map(r => ({ limit: r.k, used: Math.round(r.v), max: r.lim, breach: !!r.breach })); else P.notes.push('risk not run today: limits unknown'); if (VARR) P.book.var99USD = Math.round(VARR.var99); } catch (e) { /* none */ }
+  try { const ev2 = ev; P.paperIdeas = (D.ideas || []).filter(i => !i.closed).slice(-10).map(i => { let m = null; try { m = R.ideaMark(ev2, i); } catch (e) { m = null; } return { name: xCut(i.name, 60), ccy: i.ccy, kind: i.kind, dir: i.dir, tenors: i.tenors, entryBp: x2(i.entryLevel, 2), nowBp: m ? x2(m.level, 2) : null, pnl: m ? Math.round(m.pnl) : null, src: i.src || 'you' }; });
+    const cl = (D.ideas || []).filter(i => i.src === 'claude' && i.closed); P.claudeTrackRecord = { closed: cl.length, wins: cl.filter(i => i.closed.pnl > 0).length }; } catch (e) { /* none */ }
+  try { const L = FEED.latest; if (L) { const d0 = D.val;
+      P.calendarNext14d = (L.calendar || []).filter(x => x.date >= d0 && xDays(x.date, d0) <= 14 && x.importance !== 'low').sort((a, b) => (a.date + (a.timeIST || '') < b.date + (b.timeIST || '') ? -1 : 1)).slice(0, 18).map(x => ({ date: x.date, ccy: x.ccy, event: xCut(x.event, 50), period: x.period, consensus: x.consensus, previous: x.previous }));
+      P.recentSurprises = (L.calendar || []).filter(x => x.actual !== null && x.actual !== undefined && x.consensus !== null && x.consensus !== undefined && x.date <= d0 && xDays(d0, x.date) <= 12).slice(-10).map(x => ({ date: x.date, ccy: x.ccy, event: xCut(x.event, 50), actual: x.actual, consensus: x.consensus }));
+      P.centralBankTone = (L.cb || []).filter(x => xDays(d0, x.date) <= 21).slice(0, 8).map(x => ({ bank: x.bank, date: x.date, who: xCut(x.who, 40), tone: x.tone, gist: xCut(x.summary, 120) }));
+      P.news = (L.news || []).filter(x => xDays(d0, x.date) <= 4 && (x.relevance || 0) >= 2).sort((a, b) => (b.relevance || 0) - (a.relevance || 0)).slice(0, 6).map(x => ({ date: x.date, ccy: x.ccy, topic: x.topic, gist: xCut(x.summary, 140), tone: x.tone }));
+      P.feedAsOf = L.asOf; } else P.notes.push('no market digest loaded'); } catch (e) { /* none */ }
+  try { const a = typeof auOfficial === 'function' ? auOfficial() : []; P.auctions = a.filter(x => x.d && Math.abs(xDays(x.d, D.val)) <= 7).slice(0, 12).map(x => ({ country: x.c, date: x.d, security: xCut(x.sec, 40), status: x.st, tenorY: x.tn, yieldPct: x.y === undefined ? null : x.y, bidToCover: x.btc === undefined ? null : x.btc, tailBp: x.tail === undefined ? null : x.tail })); } catch (e) { /* none */ }
+  try { const b = bSummary(); if (b && b.contracts.length) P.treasuryFuturesBasis = b; } catch (e) { /* none */ }
+  return P;
+}
+
+/* desk tools Claude can call while it thinks */
+function xDir(k, d) { d = String(d || '').toLowerCase(); if (k === 'outright') return d.startsWith('pay') ? 'pay' : 'receive'; if (k === 'curve') return d.startsWith('flat') ? 'flattener' : 'steepener'; return d.startsWith('pay') ? 'pay belly' : 'receive belly'; }
+function xIdeaIn(x, extra = {}) { const c = x.ccy, mk = D.markets[c]; if (!mk) throw new Error('unknown currency ' + c); const k = x.kind, n = { outright: 1, curve: 2, fly: 3 }[k]; if (!n) throw new Error('kind must be outright, curve or fly');
+  const tenors = (x.tenors || []).map(t => String(t).toUpperCase()).slice(0, n); if (tenors.length !== n) throw new Error(`${k} needs ${n} tenor(s)`);
+  const ys = tenors.map(t => R.tenorYears(R.tenor(t))); if (ys.some((y, i) => !isFinite(y) || (i && y <= ys[i - 1]))) throw new Error('give tenors from short to long, e.g. 2Y, 10Y');
+  return { id: 'I' + Date.now() + Math.random().toString(36).slice(2, 5), name: 'tmp', ccy: c, kind: k, dir: xDir(k, x.dir), tenors, dv01: +x.dv01 > 0 ? +x.dv01 : 10000, target: +x.target > 0 ? +x.target : 10, stop: +x.stop > 0 ? +x.stop : 10, thesis: '', ...extra }; }
+function xStruct(x) { const i = xIdeaIn(x), ev = denv(), mk = D.markets[i.ccy], o = R.ideaOpen(ev.mkts[i.ccy], mk, i);
+  const cr = R.carryRoll(ev.mkts[i.ccy], mk, { h: 3, tenors: i.tenors.map(t => R.tenor(t).n * (R.tenor(t).u === 'Y' ? 12 : 1)) }), byL = Object.fromEntries(cr.rows.map(r => [r.label, r.total])), c3 = R.ideaLegs(i).reduce((s, l) => s + l.w * (byL[l.tenor] || 0), 0);
+  return { ccy: i.ccy, kind: i.kind, dir: i.dir, tenors: i.tenors, levelBp: x2(o.entryLevel, 2), legs: o.legs.map(l => ({ tenor: l.tenor, side: l.payFixed ? 'pay fixed' : 'receive fixed', notional: Math.round(l.notional), parRatePct: x2(l.K, 4) })), carryRoll3mBp: x2(c3, 2), carryRoll3mCcy: Math.round(c3 * i.dv01), dv01: i.dv01 }; }
+function xLeg(l, ev = denv()) { const ty = l && l.type; if (!R.TYPES[ty]) throw new Error('unknown product ' + ty); const c = l.ccy, mk = D.markets[c]; if (!mk) throw new Error('unknown currency ' + c);
+  const base = ty === 'fra' ? { ...PDEF, ...FRADEF } : PDEF, t = { type: ty, ccy: c, cpty: 'Dealer', tradeDate: D.val };
+  PFIELDS[ty].forEach(([k]) => { const v = l[k]; t[k] = v !== undefined && v !== null && v !== '' ? v : base[k]; });
+  ['payFixed', 'payer', 'long', 'isCap'].forEach(k => { if (k in t) t[k] = t[k] === true || t[k] === 'true'; });
+  ['K', 'spreadBp', 'volBp', 'freqMonths', 'qty', 'px', 'cpn', 'face', 'zBp', 'callPx', 'oasBp', 'corr'].forEach(k => { if (k in t && !(k === 'K' && t.K === 'ATM')) t[k] = t[k] === '' || t[k] === null ? NaN : parseFloat(t[k]); });
+  ['tenor', 'start', 'end', 'expiry', 'firstEx', 'cmsTenor', 'cmsTenor2', 'contract'].forEach(k => { if (typeof t[k] === 'string') t[k] = t[k].trim().replace(/^SPOT$/i, 'spot'); });
+  if ('a' in t) t.a = 0.03; if ('index' in t && t.index !== 'OIS' && !(mk.terms && mk.terms[t.index])) t.index = ty === 'fra' ? Object.keys(mk.terms || {})[0] : 'OIS';
+  if (ty === 'bond' && !mk.curves.some(x => x.id === t.curve)) { const g = mk.curves.find(x => x.role === 'govt'); if (!g) throw new Error(`no government curve for ${c}`); t.curve = g.id; }
+  t.notional = +l.notional > 0 ? +l.notional : 1e7; if (ty === 'fut') { t.notional = 0; t.qty = t.qty || 0; } if (ty === 'bond') t.notional = t.face;
+  if (ty === 'swaption' && !isFinite(+t.K)) t.K = 'ATM'; if (!isFinite(t.volBp)) delete t.volBp;
+  if (ty === 'fra') { delete t.settle; delete t.interp; if (!isFinite(t.K)) { const r = R.price({ ...t, K: '' }, ev); t.K = +(r.R * 100).toFixed(6); } }
+  if (ty === 'swap' && !isFinite(t.K)) { const r = R.price({ ...t, K: 0 }, ev); t.K = +(r.par * 100).toFixed(6); }
+  if (['bermudan', 'cap', 'cms', 'cmsso'].includes(ty) && !isFinite(+t.K)) throw new Error(`a ${R.TYPES[ty]} needs a strike K in %`);
+  if (+l.dv01 > 0 && !['fut', 'bond'].includes(ty)) { const r = R.price(t, ev); if (isFinite(r.dv01) && Math.abs(r.dv01) > 0) t.notional = Math.max(1e5, Math.round(t.notional * (+l.dv01) / Math.abs(r.dv01) / 1e5) * 1e5); }
+  t.label = M.pricer.label(t); return t; }
+const XTOOLS = [
+  { name: 'structure_metrics', description: 'Exact desk numbers for an OIS swap structure: level now in bp (outright = rate, curve = long minus short, fly = 2×belly minus wings), the legs (notional, side, par rate) sized to a DV01, and 3-month carry and roll in bp and in currency. Use it before you finalise any swap curve, fly or outright idea.',
+    inputSchema: { type: 'object', properties: { ccy: { type: 'string', enum: ['USD', 'EUR', 'GBP', 'INR'] }, kind: { type: 'string', enum: ['outright', 'curve', 'fly'] }, dir: { type: 'string', description: 'outright: receive or pay; curve: steepener or flattener; fly: receive belly or pay belly' }, tenors: { type: 'array', items: { type: 'string' }, description: 'short to long, e.g. ["2Y","10Y"]' }, dv01: { type: 'number', description: 'risk per bp in the currency' } }, required: ['ccy', 'kind', 'tenors'] },
+    execute: x => xStruct(x) },
+  { name: 'price_trade', description: 'Price one desk trade (same fields as a leg) on today\'s curves and swaption vol cube. Returns the filled-in trade, PV, DV01 and vega. Use it for options and anything that is not a plain swap structure.',
+    inputSchema: { type: 'object', properties: { type: { type: 'string', enum: Object.keys(R.TYPES) }, ccy: { type: 'string', enum: ['USD', 'EUR', 'GBP', 'INR'] } }, required: ['type', 'ccy'], additionalProperties: true },
+    execute: x => { const ev = denv(), t = xLeg(x, ev), r = R.price(t, ev); return { label: t.label, K: t.K, notional: t.notional, pv: x2(r.pv, 0), dv01: x2(r.dv01, 0), vega: x2(r.vega, 0) }; } }
+];
+const XSCHEMA = `{"asOf":"YYYY-MM-DD","marketRead":"2-3 sentences on what the data says now",
+"ideas":[{"title":"short name","type":"curve|spread|directional|volatility|basis|carry|event|other","ccy":"USD|EUR|GBP|INR",
+"structure":{"kind":"outright|curve|fly","dir":"receive|pay|steepener|flattener|receive belly|pay belly","tenors":["2Y","10Y"]} or null,
+"legs":[desk trades, see LEGS] or [],"entry":number,"unit":"bp|%|bp vol|32nds","target":number (bp in your favour),"stop":number (bp against you),
+"dv01":number (risk per bp, in ccy),"horizonDays":number,"carry3mBp":number or null,"conviction":1|2|3,
+"thesis":"why, at most 60 words","evidence":["up to 6 short items, each with a number from DATA"],"catalysts":["YYYY-MM-DD what"],
+"risks":"at most 30 words","invalidation":"what would prove it wrong, at most 25 words","hedgesBook":true|false}],
+"watch":["up to 4 things to monitor"],"dataGaps":["data you wanted but did not have"]}`;
+const XLEGS = `swap {"type":"swap","ccy":"USD","index":"OIS","start":"spot" or a forward start like "1Y","tenor":"10Y","payFixed":true,"dv01":10000} (rate omitted = par; notional set from dv01)
+swaption {"type":"swaption","ccy":"USD","index":"OIS","expiry":"3M","tenor":"10Y","K":"ATM" or strike %,"payer":true,"long":true,"notional":50000000}
+cap/floor {"type":"cap","ccy":"USD","index":"OIS","start":"spot","tenor":"5Y","freqMonths":3,"K":4.0,"isCap":true,"long":true,"notional":50000000}
+rate future {"type":"fut","ccy":"USD","contract":"H7","qty":-20,"px":96.10}
+government bond {"type":"bond","ccy":"USD","curve":"<govt id from DATA>","cpn":4.25,"maturity":"2035-11-15","face":10000000}`;
+function xPrompt(P) {
+  return `You are a senior rates strategist for a small buy-side rates fund. Using only DATA (the fund's own desk analytics, as of ${P.asOf}) and the two desk tools, propose 3 to 6 trade ideas with positive expected P&L over a holding period of 1 week to 3 months.
+
+Look across: curve (steepeners, flatteners, butterflies), spreads (swap spreads, cross-market), directional duration around data and central-bank meetings, volatility (swaptions or caps rich or cheap), Treasury futures basis, carry and roll, event or policy-meeting trades, and anything else with a positive expected P&L. Rank by expected P&L for the risk taken.
+
+Rules:
+- Ground every idea in specific numbers from DATA (signal scores, carry and roll, vol levels, meeting pricing gaps, data surprises, auction results, fixings). Never invent data. Prefer ideas where signals and carry agree; say plainly when they disagree.
+- For swap structures call structure_metrics first and use its level, legs and carry. Use price_trade for options.
+- Size with dv01 in the idea's currency so the whole book stays inside DATA.book.limits; if limits are unknown, keep each idea at or below 10,000 of currency per bp and say so.
+- Target and stop are in bp of the structure's level (vol bp for vol ideas). A stop wider than the target needs conviction 3 and a reason.
+- Respect the existing book (DATA.book) and open paper ideas (DATA.paperIdeas): do not duplicate them; flag ideas that hedge the book.
+- If vols are flagged illustrative, or history is missing, say so and lower conviction.
+- These are analytical ideas for a paper-trading and learning desk, not investment advice; be candid about weaknesses.
+
+Leg formats (LEGS) for ideas that can be booked:
+${XLEGS}
+
+Answer with JSON only, no prose before or after, matching SCHEMA:
+${XSCHEMA}
+
+DATA:
+${JSON.stringify(P)}`; }
+function xNum(v) { return v === null || v === undefined || v === '' || !isFinite(+v) ? null : +v; }
+function xClean(o) { if (!o || !Array.isArray(o.ideas)) return null;
+  const ideas = o.ideas.slice(0, 8).map(i => { const st = i.structure && typeof i.structure === 'object' && ['outright', 'curve', 'fly'].includes(i.structure.kind) && Array.isArray(i.structure.tenors) ? { kind: i.structure.kind, dir: xCut(i.structure.dir, 20), tenors: i.structure.tenors.slice(0, 3).map(t => xCut(t, 6)) } : null;
+    return { title: xCut(i.title, 90) || 'Untitled idea', type: XTYPES.includes(i.type) ? i.type : 'other', ccy: ['USD', 'EUR', 'GBP', 'INR'].includes(i.ccy) ? i.ccy : 'USD', structure: st,
+      legs: Array.isArray(i.legs) ? i.legs.filter(l => l && typeof l === 'object' && R.TYPES[l.type]).slice(0, 4) : [], entry: xNum(i.entry), unit: xCut(i.unit, 8) || 'bp', target: xNum(i.target), stop: xNum(i.stop), dv01: xNum(i.dv01), horizonDays: xNum(i.horizonDays), carry3mBp: xNum(i.carry3mBp),
+      conviction: Math.max(1, Math.min(3, Math.round(xNum(i.conviction) || 1))), thesis: xCut(i.thesis, 480), evidence: (Array.isArray(i.evidence) ? i.evidence : []).slice(0, 6).map(e => xCut(e, 160)), catalysts: (Array.isArray(i.catalysts) ? i.catalysts : []).slice(0, 5).map(e => xCut(e, 90)),
+      risks: xCut(i.risks, 240), invalidation: xCut(i.invalidation, 200), hedgesBook: i.hedgesBook === true }; });
+  return { asOf: xCut(o.asOf, 10), marketRead: xCut(o.marketRead, 600), ideas, watch: (Array.isArray(o.watch) ? o.watch : []).slice(0, 4).map(w => xCut(w, 140)), dataGaps: (Array.isArray(o.dataGaps) ? o.dataGaps : []).slice(0, 5).map(w => xCut(w, 140)), at: o.at, src: o.src, packAt: o.packAt, tier: o.tier }; }
+function xParse(text) { const s = String(text || ''), a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return xClean(JSON.parse(s.slice(a, b + 1))); } catch (e) { return null; } }
+function xSavePack(P) { if (!IDX.db) return; try { IDX.db.doc('idpack/latest').set(P).then(() => { IDX.packAt = Date.now(); }, () => {}); } catch (e) { /* offline */ } }
+async function xGenerate() { if (IDX.busy) return; const s = IDX.sample;
+  if (!s) { IDX.status = 'Claude is only available in the Claude version of Rates Desk.'; xIdeasUi(); return; }
+  IDX.busy = true; IDX.ab = new AbortController(); IDX.status = 'Collecting the desk data…'; xIdeasUi();
+  let P; try { P = xPack(); } catch (e) { IDX.busy = false; IDX.status = 'Could not collect the data: ' + e.message; xIdeasUi(); return; }
+  xSavePack(P); const deep = !!V('ix-deep');
+  try { IDX.status = 'Claude is reading the data…'; xIdeasStatus();
+    const r = await s(xPrompt(P), { modelTier: deep ? 'complex' : 'default', tools: XTOOLS, signal: IDX.ab.signal, onText: ({ text }) => { IDX.status = text && !/^Thinking/.test(text) ? `Claude is writing (${text.length} characters)…` : 'Claude is thinking and checking numbers with the desk tools…'; xIdeasStatus(); } });
+    const o = xParse(r && r.text); if (!o || !o.ideas.length) throw new Error('the reply was not in the expected format' + (r && r.truncated ? ' (it was cut off)' : ''));
+    o.at = new Date().toISOString(); o.src = 'live'; o.tier = deep ? 'deep' : 'standard'; o.packAt = P.at; D.cIdeas = o; dsave();
+    IDX.status = `${o.ideas.length} ideas from Claude at ${o.at.slice(11, 16)} UTC.`; }
+  catch (e) { IDX.status = e && e.code === 'not_granted' ? 'Claude access was not granted for this page.' : e && e.code === 'rate_limited' ? 'Claude is busy: try again in a few minutes.' : e && (e.name === 'AbortError' || e.code === 'aborted') ? 'Stopped.' : 'No ideas this time: ' + ((e && e.message) || e); }
+  IDX.busy = false; IDX.ab = null; xIdeasUi(); }
+
+/* page section on the Ideas tab */
+function xIdeasHtml() { return `<section class="xi"><div class="head2"><div><h2>Claude's trade ideas</h2><p class="lede">Claude reads the desk's own analytics (curves, carry and roll, signals, vols, policy pricing, the calendar and news, your book and limits), checks numbers with the desk's pricing tools, and proposes trades for a 1-week to 3-month horizon. A fresh set arrives each morning from the nightly run; press Generate for a set on today's live data.</p></div></div>
+  <div class="row"><button type="button" class="b" id="ix-go">Generate ideas</button><button type="button" class="b g" id="ix-stop" hidden>Stop</button>${fChk('ix-deep', 'Deep analysis (slower, uses more of your Claude allowance)', false)}</div>
+  <p class="note" id="ix-st" role="status"></p><div id="ix-live"></div><div id="ix-night"></div>
+  <p class="note">Ideas are analysis by Claude from the data on this page, not investment advice. Track them on paper first; "Book legs" sends the trades to Middle office for verification like any other booking.</p></section>`; }
+function xStars(n) { return '●'.repeat(n) + '○'.repeat(3 - n); }
+function xCard(i, n, src) { const u = i.unit || 'bp', f = v => v === null ? '—' : String(v), cy = i.ccy;
+  const lv = [`Entry <b>${esc(f(i.entry))}${i.entry === null ? '' : ' ' + esc(u)}</b>`, `Target <b>${i.target === null ? '—' : '+' + esc(f(i.target)) + ' bp'}</b>`, `Stop <b>${i.stop === null ? '—' : '−' + esc(f(Math.abs(i.stop))) + ' bp'}</b>`, `Size <b>${i.dv01 === null ? '—' : esc(short(i.dv01, cy)) + ' per bp'}</b>`, `Carry and roll, 3 months <b>${i.carry3mBp === null ? '—' : esc(sBp(i.carry3mBp, 1))}</b>`, `Horizon <b>${i.horizonDays === null ? '—' : esc(f(i.horizonDays)) + ' days'}</b>`];
+  const can = { track: !!i.structure, book: i.legs.length > 0 };
+  return `<article class="ic"><header><b>${esc(i.title)}</b> <span class="chip verified">${esc(i.type)}</span> <span class="chip">${esc(cy)}</span> <span class="note" title="conviction ${i.conviction} of 3">conviction ${xStars(i.conviction)}</span>${i.hedgesBook ? ' <span class="chip confirmed">hedges the book</span>' : ''}</header>
+  <div class="lv">${lv.map(x => `<span>${x}</span>`).join('')}</div>${i.thesis ? `<p>${esc(i.thesis)}</p>` : ''}${i.evidence.length ? `<ul>${i.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+  <p class="note">${i.catalysts.length ? `<b>Catalysts:</b> ${esc(i.catalysts.join('; '))}. ` : ''}${i.risks ? `<b>Risks:</b> ${esc(i.risks)} ` : ''}${i.invalidation ? `<b>Wrong if:</b> ${esc(i.invalidation)}` : ''}</p>
+  ${i.legs.length ? `<p class="note"><b>Legs:</b> ${esc(i.legs.map(l => xLegText(l)).join('; '))}</p>` : ''}
+  <div class="row">${can.track ? `<button type="button" class="b" data-x="track" data-n="${n}" data-s="${src}">Track on paper</button>` : ''}${can.book ? `<button type="button" class="b g" data-x="book" data-n="${n}" data-s="${src}">Book legs</button>` : ''}${!can.track && !can.book ? '<span class="note">Track this one by hand: it has no swap structure or bookable legs.</span>' : ''}</div></article>`; }
+function xLegText(l) { try { return xLeg(l).label; } catch (e) { return `${l.type} ${l.ccy || ''} (${e.message})`; } }
+function xList(o, src, head) { if (!o) return ''; const when = o.at ? `${o.at.slice(0, 10)} ${o.at.slice(11, 16)} UTC` : o.asOf || '';
+  return `<h3>${esc(head)} <span class="note">${esc(when)}${o.tier ? ` · ${esc(o.tier)}` : ''}${o.packAt ? ` · desk data from ${esc(String(o.packAt).slice(0, 16).replace('T', ' '))}` : ''}</span></h3>${o.marketRead ? `<p>${esc(o.marketRead)}</p>` : ''}
+  ${o.ideas.map((i, n) => xCard(i, n, src)).join('')}${o.watch.length ? `<p class="note"><b>Watch:</b> ${esc(o.watch.join('; '))}</p>` : ''}${o.dataGaps.length ? `<p class="note"><b>Data gaps:</b> ${esc(o.dataGaps.join('; '))}</p>` : ''}`; }
+function xIdeasStatus() { const el = $('ix-st'); if (el) el.textContent = IDX.status || (IDX.sample === null ? 'Generate works in the Claude version of Rates Desk; the public site shows the desk only.' : ''); }
+function xIdeasUi() { if (!$('ix-go')) return; $('ix-go').disabled = IDX.busy || IDX.sample === null; $('ix-stop').hidden = !IDX.busy; xIdeasStatus();
+  const tr = (D.ideas || []).filter(i => i.src === 'claude'), cl = tr.filter(i => i.closed), w = cl.filter(i => i.closed.pnl > 0).length;
+  $('ix-live').innerHTML = D.cIdeas ? xList(xClean(D.cIdeas), 'live', 'Latest ideas you generated') : '';
+  $('ix-night').innerHTML = (IDX.night ? xList(IDX.night, 'night', 'Morning ideas from the nightly run') : '') + (tr.length ? `<p class="note">Claude ideas tracked on paper: ${tr.length - cl.length} open, ${cl.length} closed${cl.length ? `, ${Math.round(100 * w / cl.length)}% closed with a profit` : ''}.</p>` : ''); }
+function xPick(src, n) { const o = src === 'live' ? xClean(D.cIdeas) : IDX.night; return o && o.ideas[+n]; }
+function xTrack(i) { const ev = denv(), x = xIdeaIn({ ccy: i.ccy, kind: i.structure.kind, dir: i.structure.dir, tenors: i.structure.tenors, dv01: i.dv01, target: i.target, stop: i.stop }, { name: i.title, thesis: i.thesis, src: 'claude' });
+  const o = R.ideaOpen(ev.mkts[x.ccy], D.markets[x.ccy], x); o.src = 'claude'; D.ideas.push(o); changed('quiet'); jToast(`Tracking "${i.title}" on paper from ${o.entryLevel.toFixed(2)} bp.`); runMod('ideas'); }
+function xBook(i) { if (!jNeed('trader', 'Booking a trade')) return; const ev = denv(), out = [];
+  try { i.legs.forEach(l => { const t = xLeg({ ...l, ccy: l.ccy || i.ccy }, ev); R.ensureBooked(t, D.val); t.idea = i.title; out.push(t); }); } catch (e) { jToast('Not booked: ' + e.message); return; }
+  out.forEach(t => { t.id = 'T' + (D.nextId++); D.book.push(t); }); changed(); jToast(`Booked ${out.map(t => t.id).join(', ')} for "${i.title}", now pending verification.`); }
+{ const h0 = M.ideas.html, i0 = M.ideas.init, r0 = M.ideas.run;
+  M.ideas.html = () => xIdeasHtml() + h0();
+  M.ideas.init = function () { i0.call(this); $('ix-go').addEventListener('click', () => xGenerate()); $('ix-stop').addEventListener('click', () => { if (IDX.ab) IDX.ab.abort(); });
+    $('p-ideas').addEventListener('click', e => { const b = e.target.closest('button[data-x]'); if (!b) return; const i = xPick(b.dataset.s, b.dataset.n); if (!i) return; try { if (b.dataset.x === 'track') xTrack(i); else xBook(i); } catch (err) { jToast(err.message); } }); };
+  M.ideas.run = function () { r0.call(this); xIdeasUi(); if (IDX.db && Date.now() - IDX.packAt > 3600e3) { try { xSavePack(xPack()); } catch (e) { /* skip */ } } }; }
+async function xInit() { if (!window.claude || typeof window.claude.use !== 'function') { IDX.sample = null; xIdeasUi(); return; }
+  window.claude.use('sample').then(s => { IDX.sample = typeof s === 'function' ? s : null; xIdeasUi(); }, () => { IDX.sample = null; xIdeasUi(); });
+  let db = null; try { db = await window.claude.use('db'); } catch (e) { db = null; } if (!db) return; IDX.db = db;
+  try { db.doc('ideas/latest').onSnapshot(s => { const o = s && s.exists !== false && typeof s.data === 'function' ? s.data() : null; IDX.night = o ? xClean(o) : null; if (IDX.night) { IDX.night.at = o.at; IDX.night.tier = 'nightly'; } dirty.add('ideas'); if (ACTIVE === 'ideas') xIdeasUi(); }, () => {}); } catch (e) { /* no db */ } }
+setTimeout(xInit, 1800);
+
+/* ---------- Treasury futures basis: baskets, conversion factors, implied repo, net basis, CTD ---------- */
+const BAS = { file: null, runs: [], M: null, sum: {} };
+function bOk(o) { if (!o || o.kind !== 'ustb' || !Array.isArray(o.sec) || !Array.isArray(o.contracts)) return false;
+  const ck = o.sec.reduce((a, x) => a + Math.round(x[1] * 1e3) + Math.round(x[3] * 1e6), 0) + o.contracts.reduce((a, c) => a + c.months.reduce((b, m) => b + m.i.reduce((s, i) => s + i, 0), 0), 0); return ck === o.ck; }
+function bMerge() { const all = [BAS.file, ...BAS.runs].filter(Boolean).sort((a, b) => (a.at < b.at ? -1 : 1)); BAS.M = all.length ? all[all.length - 1] : null; }
+function bCF(cpnPct, fdm, mat, q) { const c = Math.round(cpnPct * 8 + 1e-9) / 8 / 100, A = E.toYMD(fdm), B = E.toYMD(mat); let mo = (B.y - A.y) * 12 + (B.m - A.m); if (B.d < A.d) mo--;
+  const n = Math.floor(mo / 12); let z = mo % 12; if (q) z = Math.floor(z / 3) * 3; const v = z < 7 ? z : (q ? 3 : z - 6);
+  const a = 1 / 1.03 ** (v / 6), b = (c / 2) * (6 - v) / 6, cc = z < 7 ? 1 / 1.03 ** (2 * n) : 1 / 1.03 ** (2 * n + 1), d = (c / 0.06) * (1 - cc); return Math.round((a * (c / 2 + cc + d) - b + 1e-12) * 1e4) / 1e4; }
+const bEom = s => { const { y, m } = E.toYMD(s); return E.toYMD(s + 1).m !== m || (E.toYMD(s + 1).y !== y); };
+function bPrev(mat, s) { const eom = bEom(mat); let k = 0, L = mat; while (L > s) { k++; L = E.addMonths(mat, -6 * k, eom); } return { L, N: k === 0 ? mat : E.addMonths(mat, -6 * (k - 1), eom), left: k }; }
+function bAI(cpn, mat, s) { const p = bPrev(mat, s); return p.N === p.L ? 0 : (cpn / 2) * (s - p.L) / (p.N - p.L); }
+function bCpnsIn(mat, a, b) { const eom = bEom(mat), out = []; for (let k = 0; k < 80; k++) { const t = E.addMonths(mat, -6 * k, eom); if (t <= a) break; if (t <= b) out.push(t); } return out.reverse(); }
+function bPx(cpn, mat, s, y) { const p = bPrev(mat, s), w = (p.N - s) / (p.N - p.L), n = p.left; let v = 0; for (let j = 0; j < n; j++) v += (cpn / 2 + (j === n - 1 ? 100 : 0)) / (1 + y / 2) ** (w + j); return v - bAI(cpn, mat, s); }
+function bYld(cpn, mat, s, P) { let lo = -0.05, hi = 0.3; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (bPx(cpn, mat, s, m) > P) lo = m; else hi = m; } return (lo + hi) / 2; }
+function bParse(t) { t = String(t || '').trim().replace(/['’]/g, '-'); if (!t) return NaN; if (/^\d+(\.\d+)?$/.test(t)) return +t;
+  const m = /^(\d+)-(\d{1,2})([0-9+¼½¾])?$/.exec(t); if (!m) return NaN; const fr = { '': 0, '0': 0, '1': 0.125, '2': 0.25, '3': 0.375, '5': 0.5, '6': 0.625, '7': 0.75, '+': 0.5, '¼': 0.25, '½': 0.5, '¾': 0.75 }[m[3] || ''];
+  if (fr === undefined || +m[2] > 31) return NaN; return +m[1] + (+m[2] + fr) / 32; }
+function b32(p) { if (!isFinite(p)) return '—'; const w = Math.floor(p + 1e-9), x = (p - w) * 32, t = Math.floor(x + 1e-9), q = Math.round((x - t) * 4) / 4; const tt = q === 1 ? t + 1 : t, f = q === 1 ? 0 : q;
+  return `${w}-${String(tt).padStart(2, '0')}${{ 0: '', 0.25: '¼', 0.5: '½', 0.75: '¾' }[f]}`; }
+function bRepo() { const own = V('bs-r'); if (isFinite(own)) return { r: own, src: 'your input' }; const t = ofLast('TGCR'), g = t || ofLast('SOFR'); return g ? { r: g.v, src: `${t ? 'TGCR' : 'SOFR'} ${g.d}` } : { r: 4, src: 'assumed 4%' }; }
+function bCalc(code, mon, F, repoPct) { const o = BAS.M; if (!o) return null; const c = o.contracts.find(x => x.code === code); if (!c) return null; const mm = c.months.find(x => x.m === mon) || c.months[0]; if (!mm) return null;
+  const pd = E.parseDate(o.pxDate), s = E.addBD(pd, 1), [yy, mo] = mm.m.split('-').map(Number), fdm = E.ymd(yy, mo, 1), D = E.adjust(E.addMonths(fdm, 1) - 1, 'P'), r = repoPct / 100, days = D - s;
+  const rows = mm.i.map(i => { const [cus, cpn, matS, P] = o.sec[i], mat = E.parseDate(matS), cf = bCF(cpn, fdm, mat, !!c.q), ai = bAI(cpn, mat, s), dirty = P + ai, cps = bCpnsIn(mat, s, D);
+    const fwdDirty = dirty * (1 + r * days / 360) - cps.reduce((a, t) => a + (cpn / 2) * (1 + r * (D - t) / 360), 0), aiD = bAI(cpn, mat, D), fwd = fwdDirty - aiD, y = bYld(cpn, mat, s, P), dv = (bPx(cpn, mat, s, y - 1e-4) - bPx(cpn, mat, s, y + 1e-4)) / 2;
+    const row = { cus, cpn, mat: matS, P, cf, y: y * 100, dv01: dv, fwd, theo: fwd / cf, carry32: (P - fwd) * 32 };
+    if (isFinite(F)) { const inv = F * cf + aiD, cpS = cps.length * cpn / 2, den = dirty * days / 360 - cps.reduce((a, t) => a + (cpn / 2) * (D - t) / 360, 0);
+      row.gross32 = (P - F * cf) * 32; row.net32 = (fwd - F * cf) * 32; row.irr = den > 0 ? (inv + cpS - dirty) / den * 100 : NaN; }
+    return row; });
+  if (!rows.length) return { c, mm, rows, s, D };
+  const ctd = isFinite(F) ? rows.reduce((a, b) => (b.irr > a.irr ? b : a)) : rows.reduce((a, b) => (b.theo < a.theo ? b : a)), theo = Math.min(...rows.map(x => x.theo));
+  return { c, mm, rows, ctd, theo, s, D, days, futDv01: ctd.dv01 / ctd.cf * c.face / 100 }; }
+function bSummary() { const o = BAS.M; if (!o) return null; const rp = bRepo(), out = [];
+  ['ZT', 'ZF', 'ZN', 'TN', 'ZB', 'UB'].forEach(code => { const c = o.contracts.find(x => x.code === code); if (!c || !c.months.length) return; const m = c.months[0].m, F = (D.futPx || {})[code + '|' + m], k = bCalc(code, m, F ? F.px : NaN, rp.r); if (!k || !k.rows.length) return;
+    out.push({ contract: code, month: m, ctd: `${k.ctd.cpn}% ${k.ctd.mat}`, theoreticalPx: +k.theo.toFixed(4), futuresDv01USD: Math.round(k.futDv01), ...(F ? { yourFuturesPx: F.px, priceDate: F.d, ctdImpliedRepoPct: +k.ctd.irr.toFixed(3), repoPct: rp.r, ctdNetBasis32nds: +k.ctd.net32.toFixed(2) } : {}) }); });
+  return { pricesDate: o.pxDate, note: 'theoretical price ignores the delivery option; implied repo needs your futures price', contracts: out }; }
+M.basis = {
+  title: 'Futures basis',
+  html: () => `<div class="head2"><div><h2>Treasury futures basis</h2><p class="lede">Deliverable baskets, conversion factors, implied repo, net basis and the cheapest-to-deliver bond for CME Treasury futures, from official TreasuryDirect end-of-day prices. Type the futures price to see which bond is cheapest to deliver and whether the basis is rich or cheap against repo.</p></div><div class="kpis" id="bs-kpi"></div></div>
+  <div class="form">${fSel('bs-c', 'Contract', [], 'ZN')}${fSel('bs-m', 'Delivery month', [], '')}<label class="f" for="bs-f"><span>Futures price (decimal or 32nds, e.g. 110-16+)</span><input id="bs-f" inputmode="decimal" placeholder="blank = theoretical"></label>${fNum('bs-r', 'Term repo rate (blank = latest TGCR)', '', { u: '%' })}</div>
+  <p class="note" id="bs-msg"></p><div class="scroll"><table class="stack" id="bs-t"></table></div><p class="note" id="bs-fn"></p>`,
+  init() { I['bs-f'] = 't'; $('bs-c').addEventListener('change', () => { this.months(); this.run(); }); $('bs-m').addEventListener('change', () => { this.fill(); this.run(); });
+    $('bs-f').addEventListener('input', debounce(() => { const k = V('bs-c') + '|' + V('bs-m'), p = bParse($('bs-f').value); D.futPx = D.futPx || {}; if (isFinite(p)) D.futPx[k] = { px: p, d: D.val }; else if (!$('bs-f').value.trim()) delete D.futPx[k]; dsave(); this.run(); }, 300));
+    $('bs-r').addEventListener('input', debounce(() => this.run(), 300)); this.opts(); },
+  opts() { const o = BAS.M, el = $('bs-c'); if (!o) { el.innerHTML = '<option value="">No basket data yet</option>'; return; } const cur = el.value || 'ZN'; el.innerHTML = o.contracts.map(c => `<option value="${esc(c.code)}"${c.code === cur ? ' selected' : ''}>${esc(c.code)}: ${esc(c.name)}</option>`).join(''); this.months(); },
+  months() { const o = BAS.M, c = o && o.contracts.find(x => x.code === V('bs-c')), el = $('bs-m'); if (!c) { el.innerHTML = ''; return; } const cur = el.value; el.innerHTML = c.months.map(m => `<option value="${esc(m.m)}"${m.m === cur ? ' selected' : ''}>${esc(E.fmtD(E.parseDate(m.m + '-01')).replace(/^\d+ /, ''))}</option>`).join(''); this.fill(); },
+  fill() { const f = (D.futPx || {})[V('bs-c') + '|' + V('bs-m')]; $('bs-f').value = f ? String(f.px) : ''; },
+  run() { const o = BAS.M; if (!o) { $('bs-msg').textContent = 'Basket data has not loaded. It comes with the page and is refreshed by the nightly job.'; $('bs-kpi').innerHTML = ''; return; }
+    if (!$('bs-c').options.length || !$('bs-c').value) this.opts();
+    const F = bParse($('bs-f').value), rp = bRepo(), k = bCalc(V('bs-c'), V('bs-m'), F, rp.r); if (!k) return; const has = isFinite(F);
+    if (!k.rows.length) { $('bs-msg').textContent = 'No deliverable notes or bonds found for this month in the price file.'; $('bs-t').innerHTML = ''; return; }
+    const ctd = k.ctd; $('bs-kpi').innerHTML = [kpi('Cheapest to deliver', `${ctd.cpn}% ${E.fmtD(E.parseDate(ctd.mat))}`, '', has ? 'highest implied repo' : 'lowest forward price ÷ factor'), kpi('Theoretical futures', b32(k.theo), '', `${k.theo.toFixed(4)}, no delivery option`),
+      has ? kpi('CTD implied repo', ctd.irr.toFixed(2) + '%', ctd.irr > rp.r ? 'n' : 'm', `vs repo ${rp.r.toFixed(2)}% (${esc(rp.src)})`) : kpi('Repo used', rp.r.toFixed(2) + '%', '', esc(rp.src)), has ? kpi('CTD net basis', ctd.net32.toFixed(1) + '/32', '', 'forward price minus invoice price') : kpi('Futures price', '—', '', 'type it above'),
+      kpi('Futures DV01', short(k.futDv01, 'USD'), '', 'per contract, via the CTD')].join('');
+    $('bs-msg').innerHTML = has ? `Futures at ${esc(b32(F))} (${F.toFixed(4)}) against theoretical ${esc(b32(k.theo))}: the market is ${F > k.theo ? 'above' : 'below'} the no-option fair value by ${Math.abs((F - k.theo) * 32).toFixed(1)}/32. ${ctd.irr > rp.r ? 'Implied repo above repo: buying the CTD and selling futures (long the basis) earns more than financing costs, before the delivery option.' : 'Implied repo below repo: the futures are cheap to the CTD; short basis (sell the bond, buy futures) is the carry-positive side.'}` : 'Enter the futures settlement price (from CME\'s website) to see implied repo, gross and net basis.';
+    const cols = ['Bond', 'Maturity', 'Price', 'Yield', 'Factor', 'Forward ÷ factor', 'Carry to delivery (/32)', ...(has ? ['Gross basis (/32)', 'Net basis (/32)', 'Implied repo'] : []), 'DV01 per 100k'];
+    table('bs-t', cols, [...k.rows].sort((a, b) => has ? b.irr - a.irr : a.theo - b.theo).map(x => [`${x === ctd ? okTag('CTD') + ' ' : ''}${esc(x.cpn.toFixed(3))}% <span class="note">${esc(x.cus)}</span>`, esc(E.fmtD(E.parseDate(x.mat))), esc(b32(x.P)), x.y.toFixed(3) + '%', x.cf.toFixed(4), x.theo.toFixed(4), x.carry32.toFixed(1),
+      ...(has ? [x.gross32.toFixed(1), x.net32.toFixed(1), `<span class="${x.irr > rp.r ? 'pn' : 'pm'}">${x.irr.toFixed(2)}%</span>`] : []), short(x.dv01 * 1000, 'USD')]), 'stack');
+    $('bs-fn').textContent = `Prices: TreasuryDirect FedInvest end of day ${o.pxDate}; settlement ${E.iso(k.s)}; delivery assumed on ${E.iso(k.D)} (last business day of the month; 2-, 3- and 5-year contracts can deliver into the first days of the next month). Weekends only, no holiday calendar. Deliverable grades and conversion factors follow CME Group's published rules; the theoretical price ignores the short's delivery options, so real futures usually trade a little below it.`;
+    try { BAS.sum = bSummary(); } catch (e) { /* skip */ } }
+};
+async function bInit() { if (location.protocol !== 'file:') try { const r = await fetch('data/ust_basket.json', { cache: 'no-cache' }); if (r.ok) { const o = await r.json(); if (bOk(o)) BAS.file = o; } } catch (e) { /* offline copy */ }
+  bMerge(); dirty.add('basis'); if (ACTIVE === 'basis') { M.basis.opts(); runMod('basis'); }
+  if (!window.claude || typeof window.claude.use !== 'function') return; let db = null; try { db = await window.claude.use('db'); } catch (e) { db = null; } if (!db) return;
+  try { db.collection('ustb').onSnapshot(q => { const runs = []; q.docs.forEach(x => { const o = x.data(); if (bOk(o)) runs.push(o); }); BAS.runs = runs; bMerge(); dirty.add('basis'); if (ACTIVE === 'basis') { M.basis.opts(); runMod('basis'); } }, () => {}); } catch (e) { /* no db */ } }
+setTimeout(bInit, 1700);
+
+/* ---------- Independent revaluation: book of record out to ORE overnight, results back, reconciliation ---------- */
+const ORV = { runs: [], file: null, M: null, db: null };
+const OSC = [['par+100', () => 100], ['par-100', () => -100], ['steepener', y => -25 + 50 * Math.min(Math.max((y - 2) / 28, 0), 1)], ['flattener', y => 25 - 50 * Math.min(Math.max((y - 2) / 28, 0), 1)]];
+const r2 = x => Math.round(x * 100) / 100;
+function borCk(B) { let s = 0; Object.values(B.mk).forEach(m => m.q.forEach(q => { s += Math.round(q[2] * 1e6); })); B.tr.forEach(t => { s += Math.round(Math.abs(t.n || 0) / 1000) + Math.round((t.k || 0) * 1e6); }); return s + B.tr.length; }
+function borBuild() { const ev = denv(), B = { v: 1, kind: 'bor', asOf: D.val, at: new Date().toISOString(), mk: {}, fix: {}, tr: [], nc: [] };
+  ['USD', 'EUR', 'GBP', 'INR'].forEach(c => { const mk = D.markets[c], cv = mk && mk.curves.find(x => x.role === 'ois'); if (!cv) return;
+    B.mk[c] = { q: cv.quotes.filter(q => q.type === 'depo' || q.type === 'ois').map(q => [q.type, q.tenor, +q.rate]), sl: mk.ois.spotLag, pl: mk.ois.payLag, dc: mk.ois.dc, fx: mk.fx, interp: cv.interp || '' };
+    if (mk.vol && mk.vol.atm) B.mk[c].vol = { e: mk.vol.expiries, t: mk.vol.tenors, a: mk.vol.atm }; });
+  ['SOFR', 'ESTR', 'SONIA'].forEach(k => { const f = OFFI.M && OFFI.M.fix[k]; if (f) B.fix[k] = f.h.slice(-40); });
+  const e1 = R.env(D.markets, dval(), { fixings: D.fixings, shift: () => 1 });
+  liveBook().forEach(t => { try {
+      if (!['USD', 'EUR', 'GBP'].includes(t.ccy)) { B.nc.push([t.id, `${t.ccy} overnight index is not set up in the ORE run yet`]); return; }
+      if (t.type === 'swap' && (t.index || 'OIS') === 'OIS' && !t.conv) { const r = R.price(t, ev), r1 = R.price(t, e1); B.tr.push({ id: t.id, ty: 'swap', c: t.ccy, s: E.iso(r.start), e: E.iso(r.end), pf: !!t.payFixed, n: +t.notional, k: +t.K, sp: +t.spreadBp || 0, pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); }
+      else if (t.type === 'swaption' && (t.index || 'OIS') === 'OIS' && !t.settle && !t.conv) { const r = R.price(t, ev), r1 = R.price(t, e1), u = R.price({ type: 'swap', ccy: t.ccy, index: 'OIS', start: t.expiry, tenor: t.tenor, K: 0, payFixed: true, notional: 1e6, tradeDate: t.tradeDate }, ev);
+        B.tr.push({ id: t.id, ty: 'swaption', c: t.ccy, x: E.iso(r.exp), s: E.iso(u.start), e: E.iso(u.end), pf: !!t.payer, lg: !!t.long, n: +t.notional, k: +(r.K * 100).toFixed(6), vb: r2(r.volBp), pv: r2(r.pv), dv: r2(r1.pv - r.pv), vg: r2(r.vega) }); }
+      else B.nc.push([t.id, t.conv ? 'custom conventions are not mapped to ORE yet' : t.type === 'swap' || t.type === 'swaption' ? 'term-rate or cash-settled versions are not mapped to ORE yet' : `${R.TYPES[t.type] || t.type} is not mapped to ORE yet`]); }
+    catch (e) { B.nc.push([t.id, 'the desk could not price it: ' + e.message]); } });
+  const ids = new Set(B.tr.map(t => t.id)), sub = D.book.filter(t => ids.has(t.id)), v0 = R.value(sub, ev), tot = v => sub.reduce((a, t) => a + ((v.byId[t.id] || {}).pvUSD || 0), 0), t0 = tot(v0);
+  B.deskStress = OSC.map(([n, f]) => { try { return [n, r2(tot(R.value(sub, R.env(D.markets, dval(), { fixings: D.fixings, shift: (c, cid, qi, q, yrs) => (D.markets[c].curves.find(x => x.id === cid) || {}).role === 'ois' ? f(yrs) : 0 }))) - t0)]; } catch (e) { return [n, null]; } });
+  B.ck = borCk(B); return B; }
+function borSend(why) { let B; try { B = borBuild(); } catch (e) { jToast('Could not build the book file: ' + e.message); return null; }
+  D.borSent = [...(D.borSent || []).filter(x => x.at !== B.at), { at: B.at, asOf: B.asOf, tr: B.tr.map(t => [t.id, t.pv, t.dv, t.vg || null, t.ty]), deskStress: B.deskStress, nc: B.nc }].slice(-6); dsave();
+  if (ORV.db) ORV.db.doc('bor/latest').set(B).then(() => { audit('bor', B.asOf, `book of record sent for the overnight ORE run (${why}): ${B.tr.length} trades covered, ${B.nc.length} not yet`); if (ACTIVE === 'orv') runMod('orv'); }, e => jToast('Could not save the book for the overnight run: ' + (e && e.message || e)));
+  return B; }
+function orvOk(o) { return !!(o && o.kind === 'orv' && o.ok && Array.isArray(o.trades) && o.ck === o.trades.reduce((a, x) => a + Math.round(x[1] * 100), 0) + o.trades.length + (o.nc || []).length); }
+function orvMerge() { const all = [ORV.file, ...ORV.runs].filter(Boolean).sort((a, b) => (a.at < b.at ? -1 : 1)); ORV.M = all.length ? all[all.length - 1] : null; }
+M.orv = {
+  title: 'Independent revaluation',
+  html: () => `<div class="head2"><div><h2>Independent revaluation (ORE)</h2><p class="lede">Each night ORE, the Open Source Risk Engine built on QuantLib, rebuilds the overnight curves from the desk's own quotes and reprices the book on its own. Product Control compares its numbers with the desk's, trade by trade, the way a bank's risk engine checks the front office. The book is sent automatically when you lock the day.</p></div><div class="kpis" id="ov-kpi"></div></div>
+  <div class="row"><button type="button" class="b" id="ov-send">Send today's book to the overnight run</button><button type="button" class="b g" id="ov-dl">Download the book file</button><label class="b g" for="ov-up" style="cursor:pointer">Load a results file<input type="file" id="ov-up" accept=".json,application/json" hidden></label></div>
+  <p class="note" id="ov-st" role="status"></p><h3>Trade by trade</h3><div class="scroll"><table class="stack" id="ov-t"></table></div>
+  <h3>Stress: the covered trades fully repriced (USD)</h3><div class="scroll"><table class="stack" id="ov-s"></table></div><div id="ov-nc"></div><p class="note" id="ov-fn"></p>`,
+  init() { $('ov-send').addEventListener('click', () => { const B = borSend('sent by hand'); if (B) jToast(`Book sent: ${B.tr.length} trades for ORE, ${B.nc.length} not covered yet.`); });
+    $('ov-dl').addEventListener('click', () => { try { const B = borBuild(); jSave(`rates_desk_book_${B.asOf}.json`, JSON.stringify(B)); } catch (e) { jToast(e.message); } });
+    $('ov-up').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const o = JSON.parse(await f.text()); if (!orvOk(o)) throw new Error('this is not a complete ORE results file from ore_reval.py'); ORV.file = o; orvMerge(); this.run(); jToast('ORE results loaded.'); } catch (err) { jToast(err.message); } e.target.value = ''; });
+    $('ov-t').addEventListener('click', e => { const b = e.target.closest('button[data-acc]'); if (!b || !ORV.M || !jNeed('pc', 'Accepting a revaluation difference')) return; const why = ($('oa-' + b.dataset.acc) || {}).value || ''; if (!why.trim()) { jToast('Give the reason for accepting the difference.'); return; }
+      D.orvAcc = D.orvAcc || {}; (D.orvAcc[ORV.M.at] = D.orvAcc[ORV.M.at] || {})[b.dataset.acc] = { why: why.trim(), by: D.role, ts: jNow() }; audit('orv-accept', b.dataset.acc, why.trim()); dsave(); this.run(); }); },
+  run() { const o = ORV.M, sent = D.borSent || []; $('ov-st').textContent = ORV.db ? (sent.length ? `Last book sent ${sent[sent.length - 1].at.slice(0, 16).replace('T', ' ')} UTC for ${sent[sent.length - 1].asOf}.` : 'No book sent yet: lock the day or press Send.') : 'Overnight runs need the Claude version; here you can download the book file, run tools/ore_reval.py on your laptop, and load the results.';
+    if (!o) { $('ov-kpi').innerHTML = kpi('Last ORE run', '—', '', 'none yet'); $('ov-t').innerHTML = ''; $('ov-s').innerHTML = ''; $('ov-nc').innerHTML = ''; $('ov-fn').textContent = 'The first results appear the morning after the book is sent.'; return; }
+    const bor = sent.find(x => x.at === o.borAt) || sent[sent.length - 1], dm = new Map((bor ? bor.tr : []).map(x => [x[0], x])), acc = (D.orvAcc || {})[o.at] || {}, rows = []; let n = 0, brk = 0, rev = 0, dsum = 0;
+    o.trades.forEach(([id, pv, dv]) => { const d = dm.get(id); if (!d) return; n++; const diff = pv - d[1], tol = Math.max(500, 0.25 * Math.abs(d[2] || 0)), opt = d[4] === 'swaption', ok = Math.abs(diff) <= tol, ac = acc[id];
+      const t = D.book.find(x => x.id === id), cy = t ? t.ccy : 'USD'; dsum += diff / ((D.markets[cy] || {}).fx || 1);
+      const st = ok ? okTag('match') : ac ? `<span class="chip verified">accepted</span> <span class="note">${esc(ac.why)}</span>` : opt ? '<span class="chip pending">model difference</span>' : '<span class="chip rejected">break</span>';
+      if (!ok && !ac) { if (opt) rev++; else brk++; }
+      rows.push([esc(id), esc(t ? (t.label || t.type) : ''), fmtM(d[1], cy), fmtM(pv, cy), `<span class="${sgnCls(diff)}">${fmtM(diff, cy)}</span>`, d[2] ? (diff / Math.abs(d[2])).toFixed(2) + ' bp' : '—', opt && d[3] ? (diff / Math.abs(d[3])).toFixed(1) + ' vol bp' : '—', d[2] === null || d[2] === undefined ? '—' : fmtM(d[2], cy), dv === null ? '—' : fmtM(dv, cy), st,
+        ok || ac ? '' : `<span class="ac"><input id="oa-${esc(id)}" placeholder="Reason to accept" aria-label="Reason to accept ${esc(id)}"> <button type="button" class="b g" data-acc="${esc(id)}">Accept</button></span>`]); });
+    $('ov-kpi').innerHTML = [kpi('Last ORE run', esc(o.at.slice(0, 16).replace('T', ' ')), '', `for ${esc(o.asOf)}`), kpi('Trades matched', `${n - brk - rev}/${n}`, brk ? 'm' : 'n', 'within max($500, ¼ bp of DV01)'), kpi('Breaks open', String(brk), brk ? 'm' : 'n', 'need Product Control'), kpi('Option model differences', String(rev), rev ? 'w' : 'n', 'smile not in the ORE run'), kpi('Net difference (USD)', short(dsum, 'USD'), Math.abs(dsum) > 1000 ? 'w' : 'n')].join('');
+    table('ov-t', ['Trade', 'What', 'Desk PV', 'ORE PV', 'ORE − desk', 'In bp of DV01', 'In vol bp', 'Desk DV01', 'ORE DV01', 'Status', ''], rows, 'stack');
+    const ds = new Map(((bor && bor.deskStress) || []).map(x => [x[0], x[1]])); table('ov-s', ['Scenario', 'Desk P&L', 'ORE P&L', 'Difference'], (o.stress || []).map(([k, v]) => { const d = ds.get(k); return [esc(k.replace('par', 'parallel ')), d === null || d === undefined ? '—' : short(d, 'USD'), short(v, 'USD'), d === null || d === undefined ? '—' : `<span class="${sgnCls(v - d)}">${short(v - d, 'USD')}</span>`]; }), 'stack');
+    const nc = [...(o.nc || [])]; $('ov-nc').innerHTML = nc.length ? `<h3>Not covered yet</h3><p class="note">${nc.map(([id, why]) => `${esc(id)}: ${esc(why)}`).join('; ')}.</p>` : '';
+    $('ov-fn').textContent = `${o.engine || 'ORE'}. ORE builds its own curves from the desk's par quotes (log-linear discount factors, its own calendars and schedules) and uses official SOFR, €STR and SONIA fixings; swaptions use the ATM normal vol grid without the desk's SABR smile, so off-the-money options show a model difference rather than a break. Stresses shift the overnight par quotes: parallel ±100 bp, and a steepener or flattener pivoting from −25 bp at 2 years to +25 bp at 30 years.${(o.err || []).length ? ' ORE messages: ' + o.err.join('; ') : ''}`; }
+};
+{ const l0 = M.eod.lock; M.eod.lock = function () { const had = !!(D.eod && D.eod[D.val]); l0.call(this); if (!had && D.eod && D.eod[D.val]) borSend('end-of-day close'); }; }
+async function orvInit() { if (!window.claude || typeof window.claude.use !== 'function') return; let db = null; try { db = await window.claude.use('db'); } catch (e) { db = null; } if (!db) return; ORV.db = db;
+  try { db.collection('orv').onSnapshot(q => { const runs = []; q.docs.forEach(x => { const o = x.data(); if (orvOk(o)) runs.push(o); }); ORV.runs = runs; orvMerge(); dirty.add('orv'); if (ACTIVE === 'orv') runMod('orv'); }, () => {}); } catch (e) { /* no db */ } }
+setTimeout(orvInit, 1900);
 
 /* ---------- Conventions editor and boot ---------- */
 const FREQ = [['1', 'Monthly'], ['3', 'Quarterly'], ['6', 'Semi-annual'], ['12', 'Annual']], BDC = [['MF', 'Modified following'], ['F', 'Following'], ['P', 'Preceding'], ['NONE', 'Unadjusted']];
@@ -6080,14 +6389,14 @@ const SECTIONS = [
   { id: 'dash', label: 'Dashboard', tabs: ['today'] },
   { id: 'markets', label: 'Markets', tabs: ['desk', 'vol', 'fixings', 'calendar', 'news', 'auctions', 'data'] },
   { id: 'pricing', label: 'Pricing', tabs: ['pricer', 'models'] },
-  { id: 'trading', label: 'Trading', tabs: ['ws', 'book', 'signals', 'rv', 'volrv', 'carry', 'policy', 'ideas'] },
+  { id: 'trading', label: 'Trading', tabs: ['ws', 'book', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'ideas'] },
   { id: 'risk', label: 'Risk', tabs: ['risk', 'var', 'scen', 'limits', 'hedge', 'xva'] },
   { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh'] },
   { id: 'ops', label: 'Operations', tabs: ['verify', 'confirm', 'settle'] },
-  { id: 'reports', label: 'Reports', tabs: ['eod', 'report', 'inventory', 'audit', 'platform'] },
+  { id: 'reports', label: 'Reports', tabs: ['eod', 'orv', 'report', 'inventory', 'audit', 'platform'] },
   { id: 'uslive', label: 'US live', tabs: ['us', 'ustsy', 'usfund', 'usinfl', 'usdata'] },
   { id: 'library', label: 'Library', tabs: ['bonds', 'caps', 'swaptions', 'short-rates', 'forward-models', 'credit', 'fx', '|Reference', 'curves', 'notes-vs-market', 'conventions'] }];
-const NAVT = { ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', audit: 'Audit trail', today: 'Overview', desk: 'Curves', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Auctions', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', report: 'Daily pack', inventory: 'Model inventory', us: 'Overview', ustsy: 'Treasury curve', usfund: 'Funding and policy', usinfl: 'Inflation and real yields', usdata: 'Data releases', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
+const NAVT = { ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Auctions', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', report: 'Daily pack', inventory: 'Model inventory', us: 'Overview', ustsy: 'Treasury curve', usfund: 'Funding and policy', usinfl: 'Inflation and real yields', usdata: 'Data releases', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
 const PURPOSE = { bonds: 'Price a coupon bond from its yield, or the yield from its price, with its risk measures.', caps: 'Price a cap or floor caplet by caplet on the market\'s index, and read the implied volatility.',
   swaptions: 'Price a European payer or receiver swaption on the overnight or term index, with the annuity and implied volatility.', 'short-rates': 'Fit a mean-reverting short-rate model to rate history and simulate paths against the curve.',
   'forward-models': 'Simulate HJM, two-factor and BGM forward-rate models and check that they reprice today\'s curve.', credit: 'Compare the default probabilities priced in CDS with historical default rates.',

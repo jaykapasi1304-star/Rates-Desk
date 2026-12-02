@@ -1,4 +1,4 @@
-# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official
+# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official|basis
 # Writes data/usfred_base.json or data/auct_base.json. Keeps the old file whenever a fetch comes back incomplete.
 import datetime as dt, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -60,4 +60,9 @@ def official():
     o["ck"] = {"s": sum(round(v * 1e4) for v in vals), "n": len(vals)}
     save("data/official.json", o); print("official", {k: f["h"][-1] for k, f in fix.items()}, "errors:", o["err"] or "none")
 
-{"us": us, "auctions": auctions, "official": official}[sys.argv[1]]()
+def basis():
+    new = fetch("ustbasis.py", "")
+    if new.get("err") or len(new.get("sec", [])) < 40: sys.exit("basis fetch incomplete: " + "; ".join(new.get("err") or ["too few securities"])[:300])
+    save("data/ust_basket.json", new); print("basis", new["pxDate"], len(new["sec"]), "securities")
+
+{"us": us, "auctions": auctions, "official": official, "basis": basis}[sys.argv[1]]()
