@@ -178,7 +178,14 @@ def ore_python():
     base = Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs' / 'Python'
     if base.is_dir():
         cands += [str(d / 'python.exe') for d in sorted(base.glob('Python3*'), reverse=True) if not d.name.lower().endswith(('-arm64', '-32')) and (d / 'python.exe').exists()]
-    for exe in cands:
+    # Anaconda or Miniconda (x64 builds run on ARM laptops through Windows' x64 emulation)
+    for c in (os.environ.get('CONDA_PREFIX', ''), Path.home() / 'anaconda3', Path.home() / 'miniconda3', Path('C:/ProgramData/anaconda3'), Path('C:/ProgramData/miniconda3'), Path.home() / 'AppData' / 'Local' / 'anaconda3'):
+        if c and (Path(c) / 'python.exe').exists():
+            cands.append(str(Path(c) / 'python.exe'))
+    w = shutil.which('python')
+    if w:
+        cands.append(w)
+    for exe in dict.fromkeys(cands):
         try:
             if Path(exe).exists() and subprocess.run([exe, '-c', 'import ORE'], capture_output=True, timeout=120, **NOWIN).returncode == 0:
                 ORE_PY['exe'] = exe

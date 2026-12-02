@@ -15,7 +15,9 @@ ONE-TIME SETUP (about 10 minutes)
    Console/API account). Type /exit when you are in. Installing Git for Windows is optional.
 4. ORE (optional, for the independent revaluation). ORE's Windows packages are x64 only.
    - On an x64 laptop: in PowerShell run   py -m pip install open-source-risk-engine
-   - On an ARM laptop (py -c "import platform; print(platform.machine())" prints ARM64):
+   - On an ARM laptop with Anaconda: if  python -c "import platform; print(platform.machine())"  in the
+     Anaconda (base) prompt prints AMD64, just run  python -m pip install open-source-risk-engine  there.
+   - On an ARM laptop without an x64 Python (the check above prints ARM64):
      a. From python.org/downloads/windows, download "Windows installer (64-bit)" for Python 3.13.
      b. Run it, untick "Add python.exe to PATH" (so your normal Python stays the default), click Install Now.
      c. In PowerShell run:
