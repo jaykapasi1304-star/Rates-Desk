@@ -1,11 +1,11 @@
-# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions
+# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official
 # Writes data/usfred_base.json or data/auct_base.json. Keeps the old file whenever a fetch comes back incomplete.
 import datetime as dt, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 LICENSED = ("BAMLC0A0CM", "BAMLH0A0HYM2", "VIXCLS")   # ICE BofA spreads and VIX: fine privately, not for a public site
 
 def fetch(script, mode):
-    r = subprocess.run([sys.executable, os.path.join(HERE, script), mode], capture_output=True, text=True, timeout=1200)
+    r = subprocess.run([sys.executable, os.path.join(HERE, script)] + ([mode] if mode else []), capture_output=True, text=True, timeout=1200)
     if r.returncode: sys.exit(f"{script} failed: {r.stderr[-400:]}")
     return json.loads(r.stdout)
 def save(rel, o):
@@ -40,4 +40,24 @@ def auctions():
     o["ck"] = {"s": sum(round(v * 1e4) for v in vals), "n": len(vals)}
     save("data/auct_base.json", o); print("auctions", len(items), "items; failed sources:", o["err"] or "none")
 
-{"us": us, "auctions": auctions}[sys.argv[1]]()
+def official():
+    new, path = fetch("official.py", ""), os.path.join(ROOT, "data/official.json")
+    try: old = json.load(open(path, encoding="utf-8"))
+    except Exception: old = {"fix": {}, "curves": {}, "chist": {}}
+    if new.get("err") and not new.get("fix"): sys.exit("official fetch failed: " + "; ".join(new["err"])[:300])
+    fix = {}
+    for k in set(old.get("fix", {})) | set(new["fix"]):
+        o, n = old.get("fix", {}).get(k, {}), new["fix"].get(k, {})
+        h = dict(map(tuple, o.get("h", []))); h.update(dict(map(tuple, n.get("h", []))))
+        fix[k] = {"src": n.get("src") or o.get("src", ""), "h": sorted([d, v] for d, v in h.items())[-260:]}
+    chist = old.get("chist", {})
+    for k, c in new["curves"].items():
+        hh = chist.setdefault(k, {"t": c["t"], "rows": {}})["rows"]; hh[c["d"]] = c["y"]
+        if c.get("pd") and c.get("py"): hh.setdefault(c["pd"], c["py"])
+        chist[k]["rows"] = dict(sorted(hh.items())[-260:])
+    o = {"v": 1, "kind": "offi", "at": new["at"], "fix": fix, "curves": {**old.get("curves", {}), **new["curves"]}, "chist": chist, "err": new.get("err", [])}
+    vals = [v for f in fix.values() for _, v in f["h"]] + [v for c in o["curves"].values() for v in (c["y"] + (c.get("py") or []))] + [v for c in chist.values() for r in c["rows"].values() for v in r]
+    o["ck"] = {"s": sum(round(v * 1e4) for v in vals), "n": len(vals)}
+    save("data/official.json", o); print("official", {k: f["h"][-1] for k, f in fix.items()}, "errors:", o["err"] or "none")
+
+{"us": us, "auctions": auctions, "official": official}[sys.argv[1]]()
