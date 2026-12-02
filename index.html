@@ -3881,7 +3881,7 @@ function applyHol() { R.setExtraHolidays('INMU', (D.hol.INMU || []).filter(x => 
 function denv() { const key = JSON.stringify([D.val, D.markets, D.hol, D.fixings]); if (key !== DEVKEY) { applyHol(); DEV = R.env(D.markets, dval(), { fixings: D.fixings }); DEVKEY = key; } return DEV; }
 const FUND = ['carry', 'basis', 'policy', 'rv', 'volrv', 'ideas'];
 const MKTS = ['calendar', 'news', 'auctions', 'data'];
-const DESK = ['today', 'ws', 'verify', 'confirm', 'settle', 'eod', 'orv', 'audit', 'marks', 'costs', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl', 'usdata'];
+const DESK = ['today', 'alerts', 'ws', 'orders', 'perf', 'bt', 'verify', 'confirm', 'settle', 'eod', 'orv', 'audit', 'marks', 'costs', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl', 'usdata'];
 function changed(what) { DEVKEY = ''; RISK = null; SCN = null; XV = {}; SIMMR = null; labResync(); dsave(); DESK.forEach(k => dirty.add(k)); try { renderHeader(); } catch (e) { /* header not ready */ } if (what !== 'quiet') runMod(ACTIVE); }
 const ccyOf = id => D.markets[id] ? id : 'USD';
 const fmtM = (x, ccy, dec = 0) => money(x, ccy, dec);
@@ -6294,25 +6294,56 @@ setTimeout(bInit, 1700);
 const ORV = { runs: [], file: null, M: null, db: null };
 const OSC = [['par+100', () => 100], ['par-100', () => -100], ['steepener', y => -25 + 50 * Math.min(Math.max((y - 2) / 28, 0), 1)], ['flattener', y => 25 - 50 * Math.min(Math.max((y - 2) / 28, 0), 1)]];
 const r2 = x => Math.round(x * 100) / 100;
+const yrsOfT = l => { try { return R.tenorYears(R.tenor(l)); } catch (e) { return NaN; } };
+function futPeriod(code, months) { const s = String(code || '').trim(), L = 'FGHJKMNQUVXZ', mon = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 }, vy = +D.val.slice(0, 4); let m, y;
+  let a = /^([FGHJKMNQUVXZ])(\d{1,2})$/i.exec(s); if (a) { m = L.indexOf(a[1].toUpperCase()) + 1; y = a[2].length === 2 ? 2000 + +a[2] : Math.floor(vy / 10) * 10 + +a[2]; if (y < vy - 1) y += 10; }
+  a = a || null; const b = /^([A-Za-z]{3})[- ]?(\d{2,4})$/.exec(s); if (!a && b && mon[b[1].toUpperCase()]) { m = mon[b[1].toUpperCase()]; y = b[2].length === 2 ? 2000 + +b[2] : +b[2]; }
+  if (!m || !y) return null; const imm = (yy, mm) => { const first = new Date(Date.UTC(yy, mm - 1, 1)).getUTCDay(); return E.ymd(yy, mm, 1 + ((3 - first + 7) % 7) + 14); };
+  const e = new Date(Date.UTC(y, m - 1 + months, 1)); return { s: E.iso(imm(y, m)), e: E.iso(imm(e.getUTCFullYear(), e.getUTCMonth() + 1)) }; }
 function borCk(B) { let s = 0; Object.values(B.mk).forEach(m => m.q.forEach(q => { s += Math.round(q[2] * 1e6); })); B.tr.forEach(t => { s += Math.round(Math.abs(t.n || 0) / 1000) + Math.round((t.k || 0) * 1e6); }); return s + B.tr.length; }
 function borBuild() { const ev = denv(), B = { v: 1, kind: 'bor', asOf: D.val, at: new Date().toISOString(), mk: {}, fix: {}, tr: [], nc: [] };
   ['USD', 'EUR', 'GBP', 'INR'].forEach(c => { const mk = D.markets[c], cv = mk && mk.curves.find(x => x.role === 'ois'); if (!cv) return;
-    B.mk[c] = { q: cv.quotes.filter(q => q.type === 'depo' || q.type === 'ois').map(q => [q.type, q.tenor, +q.rate]), sl: mk.ois.spotLag, pl: mk.ois.payLag, dc: mk.ois.dc, fx: mk.fx, interp: cv.interp || '' };
+    B.mk[c] = { q: cv.quotes.filter(q => q.type === 'depo' || q.type === 'ois').map(q => [q.type, q.tenor, +q.rate]), sl: mk.ois.spotLag, pl: mk.ois.payLag, dc: mk.ois.dc, fm: mk.ois.fixedMonths || 12, fx: mk.fx, interp: cv.interp || '' };
     if (mk.vol && mk.vol.atm) B.mk[c].vol = { e: mk.vol.expiries, t: mk.vol.tenors, a: mk.vol.atm }; });
   ['SOFR', 'ESTR', 'SONIA'].forEach(k => { const f = OFFI.M && OFFI.M.fix[k]; if (f) B.fix[k] = f.h.slice(-40); });
-  const e1 = R.env(D.markets, dval(), { fixings: D.fixings, shift: () => 1 });
+  try { const m = B.mk.INR && ev.mkts && ev.mkts.INR, fx = ((D.fixings || {}).INR || {}).OIS || {}, v0 = E.parseDate(D.val);
+    if (m) { const px = R.onProxy(m) * 100, h = []; let n = 0; // the same rate the desk uses for a missing past fixing: its ON quote, else the curve's overnight forward
+      for (let d = v0 - 60; d < v0; d++) if (!E.isWk(d)) { const r = fx[E.iso(d)]; if (r === undefined) n++; h.push([E.iso(d), r === undefined ? +px.toFixed(6) : +r]); }
+      B.fix.MIBOR = h; if (n) B.fixNote = `No official MIBOR history is in the feeds, so ${n} past INR fixings use the desk's own proxy (${px.toFixed(3)}%) in both engines.`; } } catch (e) { /* no INR */ }
+  const e1 = R.env(D.markets, dval(), { fixings: D.fixings, shift: () => 1 }), v0d = E.parseDate(D.val), G = {}, TX = { E1M: 1, E3M: 1, E6M: 1 }, tnotes = new Set();
   liveBook().forEach(t => { try {
-      if (!['USD', 'EUR', 'GBP'].includes(t.ccy)) { B.nc.push([t.id, `${t.ccy} overnight index is not set up in the ORE run yet`]); return; }
+      if (t.type === 'swap' && t.ccy === 'EUR' && TX[t.index] && !t.conv && B.mk.EUR) { const mk = D.markets.EUR, ti = mk.terms[t.index], cv = mk.curves.find(x => x.id === ti.curve), r = R.price(t, ev), r1 = R.price(t, e1);
+        const T = B.mk.EUR.terms = B.mk.EUR.terms || {};
+        if (!T[t.index]) { T[t.index] = { q: cv.quotes.filter(q => ['depo', 'fra', 'irs'].includes(q.type)).map(q => [q.type, String(q.tenor), +q.rate]), sl: ti.spotLag, fm: ti.irsFixedMonths || 12, fdc: ti.irsFixedDC || '30/360', im: ti.months, idc: ti.dc };
+          const h = []; for (let d = v0d - 60; d < v0d; d++) if (!E.isWk(d)) h.push([E.iso(d), +(R.termFixing(ev.mkts.EUR, t.index, d, D.fixings, tnotes) * 100).toFixed(6)]); B.fix[`EUR-EURIBOR-${ti.months}M`] = h; }
+        B.tr.push({ id: t.id, ty: 'swap', c: 'EUR', ix: t.index, s: E.iso(r.start), e: E.iso(r.end), pf: !!t.payFixed, n: +t.notional, k: +t.K, sp: +t.spreadBp || 0, pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); return; }
+      if (t.type === 'bond' && B.mk[t.ccy] && !(+t.zBp)) { const mk = D.markets[t.ccy], bd = mk.bond, cid = t.curve || (mk.curves.find(c => c.role === 'govt') || {}).id, r = R.price(t, ev, { detail: true }), r1 = R.price(t, e1);
+        if (r.matured || !r.cfs || !r.cfs.length) throw new Error('matured or no cash flows left');
+        const g = G[t.ccy] = G[t.ccy] || { cid, dd: new Set([r.settle]) }; r.cfs.forEach(x => g.dd.add(x.pay));
+        B.tr.push({ id: t.id, ty: 'bond', c: t.ccy, s: E.iso(E.addMonths(E.parseDate(t.maturity), -bd.months * r.cfs.length, false)), e: t.maturity, m: bd.months, dc: bd.dc, cpn: +t.cpn, n: +t.face, sd: bd.settleLag, pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); return; }
+      if (!['USD', 'EUR', 'GBP', 'INR'].includes(t.ccy)) { B.nc.push([t.id, `${t.ccy} overnight index is not set up in the ORE run yet`]); return; }
+      if (t.type === 'bermudan' && (t.index || 'OIS') === 'OIS') { const r = R.price(t, ev), r1 = R.price(t, e1), fy = yrsOfT(t.firstEx), ty = yrsOfT(t.tenor), u = R.price({ type: 'swap', ccy: t.ccy, index: 'OIS', start: t.firstEx, tenor: `${+(ty - fy).toFixed(4)}Y`, K: 0, payFixed: true, notional: 1e6, tradeDate: t.tradeDate }, ev), xs = [];
+        for (let k = 0; k < 60; k++) { const d = E.addMonths(u.start, 12 * k); if (d >= u.end) break; xs.push(E.iso(E.addBD(d, -2))); }
+        B.tr.push({ id: t.id, ty: 'bermudan', c: t.ccy, s: E.iso(u.start), e: E.iso(u.end), xs, pf: !!t.payer, lg: !!t.long, n: +t.notional, k: +t.K, pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); return; }
+      if (t.type === 'fut' && D.markets[t.ccy].fut) { const f = D.markets[t.ccy].fut, p = futPeriod(t.contract, f.months || 3), r = R.price(t, ev), r1 = R.price(t, e1), q = +t.qty || 0; if (!p) throw new Error('contract code not recognised');
+        B.tr.push({ id: t.id, ty: 'fut', c: t.ccy, s: p.s, e: p.e, pf: q < 0, n: Math.abs(q) * f.bpValue / (1e-4 * (f.months || 3) / 12), k: +(100 - +t.px).toFixed(6), pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); return; }
       if (t.type === 'swap' && (t.index || 'OIS') === 'OIS' && !t.conv) { const r = R.price(t, ev), r1 = R.price(t, e1); B.tr.push({ id: t.id, ty: 'swap', c: t.ccy, s: E.iso(r.start), e: E.iso(r.end), pf: !!t.payFixed, n: +t.notional, k: +t.K, sp: +t.spreadBp || 0, pv: r2(r.pv), dv: r2(r1.pv - r.pv) }); }
       else if (t.type === 'swaption' && (t.index || 'OIS') === 'OIS' && !t.settle && !t.conv) { const r = R.price(t, ev), r1 = R.price(t, e1), u = R.price({ type: 'swap', ccy: t.ccy, index: 'OIS', start: t.expiry, tenor: t.tenor, K: 0, payFixed: true, notional: 1e6, tradeDate: t.tradeDate }, ev);
         B.tr.push({ id: t.id, ty: 'swaption', c: t.ccy, x: E.iso(r.exp), s: E.iso(u.start), e: E.iso(u.end), pf: !!t.payer, lg: !!t.long, n: +t.notional, k: +(r.K * 100).toFixed(6), vb: r2(r.volBp), pv: r2(r.pv), dv: r2(r1.pv - r.pv), vg: r2(r.vega) }); }
-      else B.nc.push([t.id, t.conv ? 'custom conventions are not mapped to ORE yet' : t.type === 'swap' || t.type === 'swaption' ? 'term-rate or cash-settled versions are not mapped to ORE yet' : `${R.TYPES[t.type] || t.type} is not mapped to ORE yet`]); }
+      else B.nc.push([t.id, t.conv ? 'custom conventions are not mapped to ORE yet' : t.type === 'swap' ? 'only OIS and EURIBOR swaps are mapped to ORE' : t.type === 'swaption' ? 'term-rate or cash-settled swaptions are not mapped to ORE yet'
+        : t.type === 'cap' ? 'ORE needs a cap volatility surface; the desk prices each cap at its own flat vol, so there is nothing like-for-like to send' : t.type === 'cms' ? 'ORE needs a swaption smile cube and CMS pricer settings matching the desk\'s SABR smile and mean reversion'
+        : t.type === 'bond' ? 'bonds priced off a z-spread are not mapped to ORE yet' : `${R.TYPES[t.type] || t.type} is not mapped to ORE yet`]); }
     catch (e) { B.nc.push([t.id, 'the desk could not price it: ' + e.message]); } });
-  const ids = new Set(B.tr.map(t => t.id)), sub = D.book.filter(t => ids.has(t.id)), v0 = R.value(sub, ev), tot = v => sub.reduce((a, t) => a + ((v.byId[t.id] || {}).pvUSD || 0), 0), t0 = tot(v0);
-  B.deskStress = OSC.map(([n, f]) => { try { return [n, r2(tot(R.value(sub, R.env(D.markets, dval(), { fixings: D.fixings, shift: (c, cid, qi, q, yrs) => (D.markets[c].curves.find(x => x.id === cid) || {}).role === 'ois' ? f(yrs) : 0 }))) - t0)]; } catch (e) { return [n, null]; } });
+  Object.entries(G).forEach(([c, g]) => { const c0 = ev.mkts[c].curves[g.cid].curve, c1 = e1.mkts[c].curves[g.cid].curve, last = Math.max(...g.dd);
+    for (let y = 1; v0d + 365 * y < last; y++) g.dd.add(E.addMonths(v0d, 12 * y, false));
+    const dd = [...g.dd].filter(d => d > v0d).sort((a, b) => a - b); B.mk[c].govt = { id: g.cid, d0: dd.map(d => [E.iso(d), +c0.dfD(d).toFixed(12)]), d1: dd.map(d => [E.iso(d), +c1.dfD(d).toFixed(12)]) }; });
+  if (tnotes.size) B.fixNote = (B.fixNote ? B.fixNote + ' ' : '') + `${tnotes.size} past EURIBOR fixing(s) are not in the desk's fixings, so both engines use the desk's proxy (the current fixing quote).`;
+  const ids = new Set(B.tr.map(t => t.id)), sub = D.book.filter(t => ids.has(t.id)), v0 = R.value(sub, ev), pvU = (v, id) => (v.byId[id] || {}).pvUSD || 0;
+  B.deskStress = OSC.map(([n, f]) => { try { const v = R.value(sub, R.env(D.markets, dval(), { fixings: D.fixings, shift: (c, cid, qi, q, yrs) => (D.markets[c].curves.find(x => x.id === cid) || {}).role === 'ois' ? f(yrs) : 0 })), by = {};
+      sub.forEach(t => { by[t.id] = r2(pvU(v, t.id) - pvU(v0, t.id)); }); return [n, r2(Object.values(by).reduce((a, x) => a + x, 0)), by]; } catch (e) { return [n, null, {}]; } });
   B.ck = borCk(B); return B; }
 function borSend(why) { let B; try { B = borBuild(); } catch (e) { jToast('Could not build the book file: ' + e.message); return null; }
-  D.borSent = [...(D.borSent || []).filter(x => x.at !== B.at), { at: B.at, asOf: B.asOf, tr: B.tr.map(t => [t.id, t.pv, t.dv, t.vg || null, t.ty]), deskStress: B.deskStress, nc: B.nc }].slice(-6); dsave();
+  D.borSent = [...(D.borSent || []).filter(x => x.at !== B.at), { at: B.at, asOf: B.asOf, tr: B.tr.map(t => [t.id, t.pv, t.dv, t.vg || null, t.ty]), deskStress: B.deskStress, nc: B.nc, fixNote: B.fixNote || '' }].slice(-6); dsave();
   if (ORV.db) ORV.db.doc('bor/latest').set(B).then(() => { audit('bor', B.asOf, `book of record sent for the overnight ORE run (${why}): ${B.tr.length} trades covered, ${B.nc.length} not yet`); if (ACTIVE === 'orv') runMod('orv'); }, e => jToast('Could not save the book for the overnight run: ' + (e && e.message || e)));
   return B; }
 function orvOk(o) { return !!(o && o.kind === 'orv' && o.ok && Array.isArray(o.trades) && o.ck === o.trades.reduce((a, x) => a + Math.round(x[1] * 100), 0) + o.trades.length + (o.nc || []).length); }
@@ -6333,17 +6364,19 @@ M.orv = {
   run() { const o = ORV.M, sent = D.borSent || []; $('ov-st').textContent = ORV.db ? (RDL ? 'Laptop server: ORE runs here each night, or press Run ORE now. ' : '') + (sent.length ? `Last book sent ${sent[sent.length - 1].at.slice(0, 16).replace('T', ' ')} UTC for ${sent[sent.length - 1].asOf}.` : 'No book sent yet: lock the day or press Send.') : 'Overnight runs need the Claude version or the laptop server; here you can download the book file, run tools/ore_reval.py on your laptop, and load the results.';
     if (!o) { $('ov-kpi').innerHTML = kpi('Last ORE run', '—', '', 'none yet'); $('ov-t').innerHTML = ''; $('ov-s').innerHTML = ''; $('ov-nc').innerHTML = ''; $('ov-fn').textContent = 'The first results appear the morning after the book is sent.'; return; }
     const bor = sent.find(x => x.at === o.borAt) || sent[sent.length - 1], dm = new Map((bor ? bor.tr : []).map(x => [x[0], x])), acc = (D.orvAcc || {})[o.at] || {}, rows = []; let n = 0, brk = 0, rev = 0, dsum = 0;
-    o.trades.forEach(([id, pv, dv]) => { const d = dm.get(id); if (!d) return; n++; const diff = pv - d[1], tol = Math.max(500, 0.25 * Math.abs(d[2] || 0)), opt = d[4] === 'swaption', ok = Math.abs(diff) <= tol, ac = acc[id];
+    o.trades.forEach(([id, pv, dv]) => { const d = dm.get(id); if (!d) return; n++; const diff = pv - d[1], tol = Math.max(500, 0.25 * Math.abs(d[2] || 0)), opt = ['swaption', 'bermudan', 'fut'].includes(d[4]), ok = Math.abs(diff) <= tol, ac = acc[id];
       const t = D.book.find(x => x.id === id), cy = t ? t.ccy : 'USD'; dsum += diff / ((D.markets[cy] || {}).fx || 1);
       const st = ok ? okTag('match') : ac ? `<span class="chip verified">accepted</span> <span class="note">${esc(ac.why)}</span>` : opt ? '<span class="chip pending">model difference</span>' : '<span class="chip rejected">break</span>';
       if (!ok && !ac) { if (opt) rev++; else brk++; }
       rows.push([esc(id), esc(t ? (t.label || t.type) : ''), fmtM(d[1], cy), fmtM(pv, cy), `<span class="${sgnCls(diff)}">${fmtM(diff, cy)}</span>`, d[2] ? (diff / Math.abs(d[2])).toFixed(2) + ' bp' : '—', opt && d[3] ? (diff / Math.abs(d[3])).toFixed(1) + ' vol bp' : '—', d[2] === null || d[2] === undefined ? '—' : fmtM(d[2], cy), dv === null ? '—' : fmtM(dv, cy), st,
         ok || ac ? '' : `<span class="ac"><input id="oa-${esc(id)}" placeholder="Reason to accept" aria-label="Reason to accept ${esc(id)}"> <button type="button" class="b g" data-acc="${esc(id)}">Accept</button></span>`]); });
-    $('ov-kpi').innerHTML = [kpi('Last ORE run', esc(o.at.slice(0, 16).replace('T', ' ')), '', `for ${esc(o.asOf)}`), kpi('Trades matched', `${n - brk - rev}/${n}`, brk ? 'm' : 'n', 'within max($500, ¼ bp of DV01)'), kpi('Breaks open', String(brk), brk ? 'm' : 'n', 'need Product Control'), kpi('Option model differences', String(rev), rev ? 'w' : 'n', 'smile not in the ORE run'), kpi('Net difference (USD)', short(dsum, 'USD'), Math.abs(dsum) > 1000 ? 'w' : 'n')].join('');
+    $('ov-kpi').innerHTML = [kpi('Last ORE run', esc(o.at.slice(0, 16).replace('T', ' ')), '', `for ${esc(o.asOf)}`), kpi('Trades matched', `${n - brk - rev}/${n}`, brk ? 'm' : 'n', 'within max($500, ¼ bp of DV01)'), kpi('Breaks open', String(brk), brk ? 'm' : 'n', 'need Product Control'), kpi('Model differences', String(rev), rev ? 'w' : 'n', 'options and futures'), kpi('Net difference (USD)', short(dsum, 'USD'), Math.abs(dsum) > 1000 ? 'w' : 'n')].join('');
     table('ov-t', ['Trade', 'What', 'Desk PV', 'ORE PV', 'ORE − desk', 'In bp of DV01', 'In vol bp', 'Desk DV01', 'ORE DV01', 'Status', ''], rows, 'stack');
-    const ds = new Map(((bor && bor.deskStress) || []).map(x => [x[0], x[1]])); table('ov-s', ['Scenario', 'Desk P&L', 'ORE P&L', 'Difference'], (o.stress || []).map(([k, v]) => { const d = ds.get(k); return [esc(k.replace('par', 'parallel ')), d === null || d === undefined ? '—' : short(d, 'USD'), short(v, 'USD'), d === null || d === undefined ? '—' : `<span class="${sgnCls(v - d)}">${short(v - d, 'USD')}</span>`]; }), 'stack');
+    const okIds = (o.trades || []).map(x => x[0]), dsx = new Map(((bor && bor.deskStress) || []).map(x => [x[0], x])), // desk stress summed over the same trades ORE priced
+      dStr = (k, ids) => { const x = dsx.get(k); if (!x || x[1] === null || x[1] === undefined) return null; if (!x[2]) return x[1]; const s = new Set(ids || okIds); return r2(Object.entries(x[2]).reduce((a, [id, d]) => a + (s.has(id) ? d : 0), 0)); };
+    table('ov-s', ['Scenario', 'Desk P&L', 'ORE P&L', 'Difference'], (o.stress || []).map(([k, v, ids]) => { const d = dStr(k, ids); return [esc(k.replace('par', 'parallel ')), d === null || d === undefined ? '—' : short(d, 'USD'), short(v, 'USD'), d === null || d === undefined ? '—' : `<span class="${sgnCls(v - d)}">${short(v - d, 'USD')}</span>`]; }), 'stack');
     const nc = [...(o.nc || [])]; $('ov-nc').innerHTML = nc.length ? `<h3>Not covered yet</h3><p class="note">${nc.map(([id, why]) => `${esc(id)}: ${esc(why)}`).join('; ')}.</p>` : '';
-    $('ov-fn').textContent = `${o.engine || 'ORE'}. ORE builds its own curves from the desk's par quotes (log-linear discount factors, its own calendars and schedules) and uses official SOFR, €STR and SONIA fixings; swaptions use the ATM normal vol grid without the desk's SABR smile, so off-the-money options show a model difference rather than a break. Stresses shift the overnight par quotes: parallel ±100 bp, and a steepener or flattener pivoting from −25 bp at 2 years to +25 bp at 30 years.${(o.err || []).length ? ' ORE messages: ' + o.err.join('; ') : ''}`; }
+    $('ov-fn').textContent = `${o.engine || 'ORE'}. ORE builds its own curves from the desk's par quotes (log-linear discount factors, its own calendars and schedules) and uses official SOFR, €STR and SONIA fixings; EURIBOR swaps use ORE's own EURIBOR projection curves built from the desk's quotes with €STR discounting; government bonds are discounted on the desk's own government curve (sent as discount factors), so they check schedules and coupons rather than the curve; swaptions use the ATM normal vol grid without the desk's SABR smile; Bermudans use ORE's LGM model calibrated to co-terminal ATM swaptions; rate futures are mapped to a forward overnight period without convexity adjustment or daily margining. Those three show model differences rather than breaks.${(bor && bor.fixNote) ? ' ' + bor.fixNote : ''} Stresses shift the overnight par quotes: parallel ±100 bp, and a steepener or flattener pivoting from −25 bp at 2 years to +25 bp at 30 years.${(o.err || []).length ? ' ORE messages: ' + o.err.join('; ') : ''}`; }
 };
 { const l0 = M.eod.lock; M.eod.lock = function () { const had = !!(D.eod && D.eod[D.val]); l0.call(this); if (!had && D.eod && D.eod[D.val]) borSend('end-of-day close'); }; }
 async function orvInit() { if (!window.claude || typeof window.claude.use !== 'function') return; let db = null; try { db = await window.claude.use('db'); } catch (e) { db = null; } if (!db) return; ORV.db = db;
@@ -6420,17 +6453,17 @@ M.conventions = {
 const LAB = ['curves', 'short-rates', 'bonds', 'forward-models', 'fx', 'caps', 'swaptions', 'credit', 'notes-vs-market', 'conventions'];
 const TABS = [...DESK, ...LAB];
 const SECTIONS = [
-  { id: 'dash', label: 'Dashboard', tabs: ['today'] },
+  { id: 'dash', label: 'Dashboard', tabs: ['today', 'alerts'] },
   { id: 'markets', label: 'Markets', tabs: ['desk', 'marks', 'vol', 'fixings', 'calendar', 'news', 'auctions', 'data'] },
   { id: 'pricing', label: 'Pricing', tabs: ['pricer', 'models'] },
-  { id: 'trading', label: 'Trading', tabs: ['ws', 'book', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'ideas'] },
+  { id: 'trading', label: 'Trading', tabs: ['ws', 'orders', 'book', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'ideas', 'bt'] },
   { id: 'risk', label: 'Risk', tabs: ['risk', 'var', 'scen', 'limits', 'hedge', 'xva'] },
-  { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh', 'costs'] },
+  { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh', 'costs', 'perf'] },
   { id: 'ops', label: 'Operations', tabs: ['verify', 'confirm', 'settle'] },
   { id: 'reports', label: 'Reports', tabs: ['eod', 'orv', 'report', 'inventory', 'audit', 'platform'] },
   { id: 'uslive', label: 'US live', tabs: ['us', 'ustsy', 'usfund', 'usinfl', 'usdata'] },
   { id: 'library', label: 'Library', tabs: ['bonds', 'caps', 'swaptions', 'short-rates', 'forward-models', 'credit', 'fx', '|Reference', 'curves', 'notes-vs-market', 'conventions'] }];
-const NAVT = { ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Auctions', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'Overview', ustsy: 'Treasury curve', usfund: 'Funding and policy', usinfl: 'Inflation and real yields', usdata: 'Data releases', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
+const NAVT = { alerts: 'Alerts', orders: 'Orders and RFQs', perf: 'Fund performance', bt: 'Backtests', ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Auctions', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'Overview', ustsy: 'Treasury curve', usfund: 'Funding and policy', usinfl: 'Inflation and real yields', usdata: 'Data releases', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
 const PURPOSE = { bonds: 'Price a coupon bond from its yield, or the yield from its price, with its risk measures.', caps: 'Price a cap or floor caplet by caplet on the market\'s index, and read the implied volatility.',
   swaptions: 'Price a European payer or receiver swaption on the overnight or term index, with the annuity and implied volatility.', 'short-rates': 'Fit a mean-reverting short-rate model to rate history and simulate paths against the curve.',
   'forward-models': 'Simulate HJM, two-factor and BGM forward-rate models and check that they reprice today\'s curve.', credit: 'Compare the default probabilities priced in CDS with historical default rates.',
@@ -6562,8 +6595,10 @@ function ptCostOf(t, ev = denv()) { const C = costCfg(); let amt = 0, how = '';
   catch (e) { how = 'could not price the cost'; }
   return { amt, usd: amt / usdOfC(t.ccy), how, date: D.val }; }
 function bookTrades(trs, o = {}, done) { ptGate(trs, () => { const ev = denv();
-    trs.forEach(t => { if (!t.id) t.id = 'T' + (D.nextId++); const c = o.embedded ? { amt: o.embedded.amt, usd: o.embedded.amt / usdOfC(t.ccy), how: 'already in the dealer price', date: D.val, embedded: true } : ptCostOf(t, ev);
-      t.cost = c; D.costLog = [...(D.costLog || []), { date: D.val, ts: jNow(), id: t.id, label: t.label || t.type, ccy: t.ccy, amt: c.amt, usd: c.usd, how: c.how, embedded: !!c.embedded }].slice(-500); D.book.push(t); });
+    trs.forEach(t => { if (!t.id) t.id = 'T' + (D.nextId++); const c = o.embedded ? { amt: o.embedded.amt, usd: o.embedded.amt / usdOfC(t.ccy), how: o.embedded.how || 'already in the dealer price', date: D.val, embedded: true }
+        : o.cost ? { amt: o.cost.amt, usd: o.cost.amt / usdOfC(t.ccy), how: o.cost.how || 'execution cost', date: D.val } : ptCostOf(t, ev);
+      t.cost = c; D.costLog = [...(D.costLog || []), { date: D.val, ts: jNow(), id: t.id, label: t.label || t.type, ccy: t.ccy, amt: c.amt, usd: c.usd, how: c.how, embedded: !!c.embedded }].slice(-500);
+      try { t.bookPv = { usd: R.price(t, ev).pv / usdOfC(t.ccy), date: D.val, ts: jNow() }; } catch (e) { /* not priceable: it enters fund P&L at its first close mark */ } D.book.push(t); });
     changed(o.quiet ? 'quiet' : undefined); if (done) done(trs); }); }
 function finPerDay() { const C = costCfg(), ev = denv(), rows = [], fixK = { USD: 'TGCR', EUR: 'ESTR', GBP: 'SONIA' };
   const repoOf = c => { const f = ofLast(fixK[c]) || (c === 'USD' ? ofLast('SOFR') : null); return f ? f.v : (D.markets[c] ? (D.markets[c].curves.find(x => x.role === 'ois') || { quotes: [{ rate: 4 }] }).quotes[0].rate : 4); };
@@ -6572,8 +6607,11 @@ function finPerDay() { const C = costCfg(), ev = denv(), rows = [], fixK = { USD
       else if (t.type === 'fut' && +t.qty) rows.push({ id: t.id, what: `initial margin ${short(Math.abs(+t.qty) * C.futIM, 'USD')} funded at +${C.imFundBp} bp`, usd: -Math.abs(+t.qty) * C.futIM * C.imFundBp / 1e4 / 360 }); } catch (e) { /* skip */ } });
   if (typeof SIMMR !== 'undefined' && SIMMR && isFinite(SIMMR.total)) rows.push({ id: 'SIMM', what: `initial margin on derivatives (SIMM ${short(SIMMR.total, 'USD')}) funded at +${C.imFundBp} bp`, usd: -SIMMR.total * C.imFundBp / 1e4 / 360 });
   return { rows, total: rows.reduce((a, r) => a + r.usd, 0) }; }
-{ const r0 = M.ws.rows; M.ws.rows = function () { const rs = r0.call(this), le = jLastEod(), prev = le ? D.eod[le].pvBy || {} : {};
-    rs.forEach(r => { const c = r.t.cost; if (r.day !== null && prev[r.id] === undefined && c && !c.embedded && isFinite(c.usd)) r.day += c.usd; }); return rs; }; }
+{ const r0 = M.ws.rows; M.ws.rows = function () { const rs = r0.call(this), le = jLastEod(), L = le ? D.eod[le] : null, prev = L ? L.pvBy || {} : {};
+    rs.forEach(r => { const c = r.t.cost, b = r.t.bookPv; if (r.day === null || !L || prev[r.id] !== undefined) return;
+      // a trade new since the close made (value now − value at booking) plus its cost; trades from before booking values were kept count in full
+      if (b && isFinite(b.usd) && (b.date > le || (b.date === le && (b.ts || '') > (L.lockedAt || '')))) r.day = r.pv - b.usd + (c && isFinite(c.usd) ? c.usd : 0);
+      else if (c && !c.embedded && isFinite(c.usd)) r.day += c.usd; }); return rs; }; }
 { const l0 = M.eod.lock; M.eod.lock = function () { const had = !!(D.eod && D.eod[D.val]); l0.call(this); const rec = D.eod && D.eod[D.val]; if (had || !rec) return;
     const ds = Object.keys(D.eod).filter(d => d < D.val).sort(), prev = ds[ds.length - 1], days = prev ? Math.max(1, E.parseDate(D.val) - E.parseDate(prev)) : 1;
     rec.costs = (D.costLog || []).filter(x => !x.embedded && (!prev || x.date > prev) && x.date <= D.val).reduce((a, x) => a + x.usd, 0); rec.fin = finPerDay().total * days; rec.finDays = days; dsave(); }; }
@@ -6641,6 +6679,335 @@ M.marks = {
     const moved = d !== D.val; if (moved) D.val = d; MK.ed = {}; MK.src = {};
     try { audit('marks', Object.keys(by).join(','), `${n} quotes marked for ${d}${moved ? ', valuation date moved' : ''}`); } catch (e) { /* skip */ }
     changed(); this.run(); $('mk-msg').textContent = `${n} quotes applied for ${d}.${moved ? ' The valuation date moved to ' + d + '.' : ''} Everything reprices on the new marks.`; }
+};
+
+/* ---------- fund performance: the desk run as a fund, from the locked closes ----------
+   NAV starts at the capital and moves by each close's P&L on fund-accounting rules. Positions held at both closes are marked to market.
+   A new trade enters at what was paid for it (its value at booking, at mid) and is charged its cost, so buying an option is not a profit;
+   trades booked before booking values were kept enter at their first close mark. Coupons, settlements and unwind cash are credited when
+   paid, and financing is charged for the days between closes. Returns are time-weighted: each close's P&L over the NAV before it. */
+D.fund = Object.assign({ capital: 100e6, by: 'strat' }, D.fund || {});
+const fqAvg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
+const fqSd = a => { if (a.length < 2) return NaN; const m = fqAvg(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); };
+const fqPct = (x, d = 2) => isFinite(x) ? `${x < 0 ? '−' : ''}${Math.abs(x * 100).toFixed(d)}%` : '—';
+const fqIn = (date, ts, p, c) => (date > p.d || (date === p.d && !!p.at && (ts || '') > p.at)) && (date < c.d || (date === c.d && (!c.at || !ts || ts <= c.at)));
+function fqRf(d) { const f = OFFI.M && OFFI.M.fix && OFFI.M.fix.SOFR; if (f && f.h && f.h.length) { let r = null; for (const [x, v] of f.h) if (x <= d) r = v; if (r !== null) return r / 100; }
+  const q = ((D.markets.USD || { curves: [] }).curves.find(x => x.role === 'ois') || { quotes: [] }).quotes[0]; return q ? q.rate / 100 : 0.04; }
+/* contractual cash paid in (pd, cd] on the trades held at pd, in USD by trade: coupons, bond principal, settled FRAs and option payoffs */
+function fqFlows(pd, cd, held) { const by = {}; if (!pd) return by; const p = E.parseDate(pd), c = E.parseDate(cd);
+  try { const bk = D.book.map(t => R.termsAsOf(t, p)).filter(t => t && held[t.id] !== undefined && t.status !== 'terminated');
+    if (!bk.length) return by; const fl = R.projectFlows(bk, R.env(D.markets, p, { fixings: D.fixings })).flows;
+    fl.forEach(f => { if (f.pay > p && f.pay <= c) by[f.id] = (by[f.id] || 0) + f.amt / usdOfC(f.ccy); }); } catch (e) { /* no flows */ }
+  return by; }
+function fqLivePv() { const v = R.value(D.book, denv()), pvBy = {}; liveBook().forEach(t => { const r = v.byId[t.id]; if (r && isFinite(r.pvUSD)) pvBy[t.id] = r.pvUSD; }); return pvBy; }
+function fqSeries() {
+  const ds = Object.keys(D.eod || {}).sort(), cap = +D.fund.capital || 0, tr = Object.fromEntries(D.book.map(t => [t.id, t])), log = D.costLog || [], byT = {}, rows = [];
+  let nav = cap, save = false;
+  const add = (id, k, v) => { if (!isFinite(v) || !v) return; const o = byT[id] = byT[id] || { mtm: 0, cost: 0, fin: 0, cash: 0 }; o[k] += v; };
+  const step = (P, a, Cc, b, cf, finBy, finTot) => { const row = { d: Cc.d, mtm: 0, newT: 0, cost: 0, fin: 0, cash: 0, live: !Cc.at, days: Math.max(1, E.parseDate(Cc.d) - E.parseDate(P.d)) };
+    Object.keys(b).forEach(id => { if (a[id] !== undefined) { const v = b[id] - a[id]; row.mtm += v; add(id, 'mtm', v); return; }
+      const t = tr[id], bp = t && t.bookPv && isFinite(t.bookPv.usd) && fqIn(t.bookPv.date, t.bookPv.ts, P, Cc) ? t.bookPv.usd : b[id], v = b[id] - bp; row.newT += v; add(id, 'mtm', v); });
+    Object.keys(a).forEach(id => { if (b[id] === undefined) { row.mtm -= a[id]; add(id, 'mtm', -a[id]); } });
+    log.forEach(x => { if (isFinite(x.usd) && fqIn(x.date, x.ts, P, Cc)) { row.cost += x.usd; add(x.id, 'cost', x.usd); } });
+    const lc = R.lifecycleCash(D.book, E.parseDate(P.d), E.parseDate(Cc.d)); Object.entries(lc.by).forEach(([id, c]) => { const u = c / usdOfC((tr[id] || {}).ccy || 'USD'); row.cash += u; add(id, 'cash', u); });
+    Object.entries(cf || {}).forEach(([id, u]) => { row.cash += u; add(id, 'cash', u); });
+    if (finBy) Object.entries(finBy).forEach(([id, u]) => { row.fin += u; add(id === 'SIMM' ? '(margin)' : id, 'fin', u); }); else if (isFinite(finTot)) { row.fin += finTot; add('(financing)', 'fin', finTot); }
+    row.pnl = row.mtm + row.newT + row.cost + row.fin + row.cash; return row; };
+  ds.forEach((d, i) => { const r = D.eod[d]; let row;
+    if (!i) row = { d, mtm: 0, newT: 0, cost: 0, fin: 0, cash: 0, pnl: 0, days: 0, first: true };
+    else { const pd = ds[i - 1], p = D.eod[pd]; if (!r.cf) { r.cf = fqFlows(pd, d, p.pvBy || {}); save = true; }
+      row = step({ d: pd, at: p.lockedAt }, p.pvBy || {}, { d, at: r.lockedAt || '9' }, r.pvBy || {}, r.cf, r.finBy, r.fin); }
+    row.nav0 = nav; nav += row.pnl; row.nav = nav; row.ret = row.nav0 ? row.pnl / row.nav0 : 0; rows.push(row); });
+  const L = ds[ds.length - 1];
+  if (L && D.val > L) { try { const p = D.eod[L], a = p.pvBy || {}, b = fqLivePv(), fp = finPerDay(), days = Math.max(1, E.parseDate(D.val) - E.parseDate(L));
+      const row = step({ d: L, at: p.lockedAt }, a, { d: D.val, at: null }, b, fqFlows(L, D.val, a), Object.fromEntries(fp.rows.map(x => [x.id, x.usd * days])), null);
+      row.nav0 = nav; row.nav = nav + row.pnl; row.ret = nav ? row.pnl / nav : 0; rows.push(row); } catch (e) { /* the book cannot be valued now */ } }
+  if (save) dsave();
+  return { rows, byT, cap, tr }; }
+function fqStats(S) { const rows = S.rows; if (!rows.length) return null; const rr = rows.filter(x => !x.first), n = rr.length, last = rows[rows.length - 1];
+  const days = E.parseDate(last.d) - E.parseDate(rows[0].d), cum = S.cap ? last.nav / S.cap - 1 : NaN, ppy = days > 0 ? n * 365 / days : 252;
+  const rets = rr.map(x => x.ret), ex = rr.map(x => x.ret - fqRf(x.d) * x.days / 360), sd = fqSd(rets), sde = fqSd(ex);
+  let peak = S.cap, mdd = 0, ddAt = null; const dd = rows.map(x => { peak = Math.max(peak, x.nav); const v = peak ? x.nav / peak - 1 : 0; if (v < mdd) { mdd = v; ddAt = x.d; } return v; });
+  const pick = f => rr.reduce((m, x) => !m || f(x, m) ? x : m, null);
+  return { n, days, cum, ann: days >= 1 && cum > -1 ? Math.pow(1 + cum, 365 / days) - 1 : NaN, vol: sd * Math.sqrt(ppy), sharpe: sde > 0 ? fqAvg(ex) / sde * Math.sqrt(ppy) : NaN,
+    mdd, ddAt, dd, hit: n ? rr.filter(x => x.pnl > 0).length / n : NaN, best: pick((x, m) => x.pnl > m.pnl), worst: pick((x, m) => x.pnl < m.pnl), total: last.nav - S.cap, ppy }; }
+function fqGroup(id, t, by) { if (id[0] === '(') return { '(financing)': 'Financing (closes before per-trade records)', '(margin)': 'Margin funding (SIMM)' }[id] || id;
+  if (!t) return by === 'trade' ? id : 'Trades no longer on file';
+  if (by === 'ccy') return t.ccy; if (by === 'type') return R.TYPES[t.type] || t.type; if (by === 'trade') return `${t.id} ${t.label || ''}`.trim();
+  return t.idea || t.strategy || (String(t.label || '').includes(':') ? String(t.label).split(':')[0].trim() : 'Untagged'); }
+M.perf = {
+  title: 'Fund performance',
+  html: () => `<div class="head2"><div><h2>Fund performance</h2><p class="lede">The desk run as a fund. NAV starts at the capital below and moves with every locked close: positions marked to market, coupons and unwind cash credited, costs and financing charged. A new trade enters at what was paid for it, so buying an option or a bond is not a profit.</p></div><div class="kpis" id="pf-kpi"></div></div>
+  <div class="grid"><div><h3>NAV</h3><div class="fig sm" id="pf-nav"></div><h3>Drawdown from the peak</h3><div class="fig sm" id="pf-dd"></div></div>
+  <div><h3>Fund</h3><div class="form">${fNum('pf-cap', 'Capital at inception', D.fund.capital, { u: 'USD' })}${fSel('pf-by', 'Attribute by', [['strat', 'Strategy or idea'], ['ccy', 'Currency'], ['type', 'Product'], ['trade', 'Trade']], D.fund.by)}</div>
+  <div class="row"><button type="button" class="b" id="pf-save">Save capital</button><button type="button" class="b g" id="pf-csv">Download NAV (CSV)</button></div><p class="note" id="pf-msg" role="status"></p>
+  <h3>Monthly returns</h3><div class="scroll"><table class="stack" id="pf-m"></table></div></div></div>
+  <h3>Attribution</h3><div class="scroll"><table class="stack" id="pf-a"></table></div>
+  <h3>Close by close</h3><div class="scroll"><table class="stack" id="pf-t"></table></div><p class="note" id="pf-n"></p>`,
+  init() {
+    $('pf-save').addEventListener('click', () => { const c = V('pf-cap'); if (!(c > 0)) { $('pf-msg').textContent = 'Capital must be a positive amount in USD.'; return; }
+      const old = D.fund.capital; D.fund.capital = c; dsave(); audit('fund capital', 'fund', `${short(old, 'USD')} → ${short(c, 'USD')}`); $('pf-msg').textContent = 'Saved. Returns are recomputed on the new capital.'; this.run(); });
+    $('pf-by').addEventListener('change', () => { D.fund.by = V('pf-by'); dsave(); this.run(); });
+    $('pf-csv').addEventListener('click', () => { const S = fqSeries(); if (!S.rows.length) { $('pf-msg').textContent = 'Nothing to download until a close is locked.'; return; }
+      const head = 'date,provisional,market_moves_usd,new_trades_usd,costs_usd,financing_usd,cash_usd,pnl_usd,return,nav_usd';
+      jSave(`fund_nav_${D.val}.csv`, [head, ...S.rows.map(r => [r.d, r.live ? 'yes' : 'no', r.mtm, r.newT, r.cost, r.fin, r.cash, r.pnl, r.ret, r.nav].map(x => typeof x === 'number' ? x.toFixed(x === r.ret ? 8 : 2) : x).join(','))].join('\n') + '\n', 'text/csv'); });
+  },
+  run() { const S = fqSeries(), st = fqStats(S), rows = S.rows, fmt = x => short(x, 'USD'), last = rows[rows.length - 1];
+    if (!st) { $('pf-kpi').innerHTML = kpi('NAV', fmt(S.cap), '', 'no close locked yet'); ['pf-nav', 'pf-dd'].forEach(k => { $(k).innerHTML = '<p class="note" style="padding:12px">The NAV starts with the first locked close (Reports: End of day).</p>'; });
+      ['pf-t', 'pf-a', 'pf-m'].forEach(k => { $(k).innerHTML = ''; }); $('pf-n').textContent = ''; return; }
+    const prov = last.live ? ' (today, not locked)' : '', few = st.n < 20;
+    $('pf-kpi').innerHTML = [kpi('NAV', fmt(last.nav), '', esc(last.d) + prov), kpi('Since inception', fqPct(st.cum), st.cum < 0 ? 'm' : 'n', `${fmt(st.total)} on ${fmt(S.cap)}`),
+      kpi('Annualised', few ? '—' : fqPct(st.ann, 1), st.ann < 0 ? 'm' : 'n', few ? `needs 20 closes (${st.n} so far)` : `${st.days} days`),
+      kpi('Sharpe vs SOFR', few || !isFinite(st.sharpe) ? '—' : st.sharpe.toFixed(2), st.sharpe < 0 ? 'm' : 'n', few || !isFinite(st.vol) ? 'with volatility, from 20 closes' : `volatility ${fqPct(st.vol, 1)} a year`), kpi('Max drawdown', fqPct(st.mdd), st.mdd < -0.02 ? 'm' : 'n', st.ddAt ? 'to ' + esc(st.ddAt) : 'none'),
+      kpi('Hit rate', st.n ? fqPct(st.hit, 0) : '—', '', `${st.n} close${st.n === 1 ? '' : 's'} with a result`)].join('');
+    const pts = rows.map(r => [E.parseDate(r.d), r.nav]), lk = rows.filter(r => !r.live).map(r => [E.parseDate(r.d), r.nav]);
+    if (rows.length > 1) { plot($('pf-nav'), { label: 'NAV, USD', series: [{ pts: lk, c: C.pr, main: true }, ...(last.live ? [{ pts: pts.slice(-2), c: C.pr, dash: true }] : []), { pts, c: C.pr, dots: true, r: 3 }, { pts: [[pts[0][0], S.cap], [pts[pts.length - 1][0], S.cap]], c: C.mut, w: 1, dash: true }], xf: t => E.fmtD(t).slice(0, -5), yf: (rg => y => `$${(y / 1e6).toFixed(rg < 2e5 ? 3 : 2)}m`)(Math.max(...pts.map(p => p[1]), S.cap) - Math.min(...pts.map(p => p[1]), S.cap)), ml: 74, note: last.live ? 'dashed: today, not locked' : '' });
+      plot($('pf-dd'), { label: 'Drawdown', series: [{ pts: rows.map((r, i) => [E.parseDate(r.d), st.dd[i]]), c: C.ca, main: true }], xf: t => E.fmtD(t).slice(0, -5), yf: yPct(1), y1: 0, y0: Math.min(-0.005, Math.min(...st.dd) * 1.15), ml: 58 }); }
+    else ['pf-nav', 'pf-dd'].forEach(k => { $(k).innerHTML = `<p class="note" style="padding:12px">Inception on ${esc(rows[0].d)} at ${fmt(S.cap)}. The chart starts with the next close, or with a later valuation date.</p>`; });
+    const by = D.fund.by || 'strat', G = new Map(); Object.entries(S.byT).forEach(([id, o]) => { const g = fqGroup(id, S.tr[id], by), x = G.get(g) || { ids: new Set(), mtm: 0, cost: 0, fin: 0, cash: 0 }; if (id[0] !== '(') x.ids.add(id); ['mtm', 'cost', 'fin', 'cash'].forEach(k => { x[k] += o[k]; }); G.set(g, x); });
+    const tot = [...G.values()].reduce((a, x) => a + x.mtm + x.cost + x.fin + x.cash, 0), cell = v => `<span class="${sgnCls(v)}">${fmt(v)}</span>`;
+    table('pf-a', ['Group', 'Trades', 'Market P&L', 'Costs', 'Financing', 'Coupons and cash', 'Total', 'Return contribution', 'Share'], [...G.entries()].map(([g, x]) => ({ g, x, t: x.mtm + x.cost + x.fin + x.cash })).sort((a, b) => b.t - a.t)
+      .map(({ g, x, t }) => [esc(g), String(x.ids.size || '—'), cell(x.mtm), cell(x.cost), cell(x.fin), cell(x.cash), `<b>${cell(t)}</b>`, S.cap ? `${(t / S.cap * 1e4).toFixed(1)} bp` : '—', tot ? fqPct(t / tot, 0) : '—']), 'stack');
+    const mo = new Map(); rows.filter(r => !r.first).forEach(r => { const k = r.d.slice(0, 7), m = mo.get(k) || { g: 1, p: 0, n: 0, live: false }; m.g *= 1 + r.ret; m.p += r.pnl; m.n++; m.live = m.live || r.live; mo.set(k, m); });
+    table('pf-m', ['Month', 'Return', 'P&L', 'Closes'], [...mo.entries()].reverse().map(([k, m]) => [esc(k) + (m.live ? ' *' : ''), `<span class="${sgnCls(m.g - 1)}">${fqPct(m.g - 1)}</span>`, cell(m.p), String(m.n)]), 'stack');
+    table('pf-t', ['Close', 'Days', 'Market moves', 'New trades', 'Costs', 'Financing', 'Coupons and cash', 'P&L', 'Return', 'NAV', 'Drawdown'], rows.map((r, i) => ({ r, dd: st.dd[i] })).reverse().map(({ r, dd }) =>
+      [esc(r.d) + (r.live ? ' <span class="chip pending">today, not locked</span>' : r.first ? ' <span class="chip confirmed">inception</span>' : ''), r.first ? '—' : String(r.days), ...['mtm', 'newT', 'cost', 'fin', 'cash'].map(k => r.first ? '—' : cell(r[k])), r.first ? '—' : `<b>${cell(r.pnl)}</b>`, r.first ? '—' : fqPct(r.ret, 3), fmt(r.nav), fqPct(dd)]), 'stack');
+    $('pf-n').textContent = `Returns are time-weighted: each close's P&L over the NAV before it. ${few ? 'Annualised return, volatility and Sharpe need at least 20 closes, so they are not shown yet. ' : `Annualised from ${st.days} calendar days; volatility scales the closes' returns by ${st.ppy.toFixed(0)} closes a year; Sharpe uses SOFR (the official fixing on each close, else the desk's overnight quote) accrued over each interval. `}New trades enter at their value at booking, so the "new trades" column is the move from booking to the close; trades booked before booking values were kept enter at their first close mark. Coupons and principal are taken from each trade's contractual cash flows; unwind and termination cash from the lifecycle events. Financing is per trade from the close records (closes locked before that was kept show it as one line).${last.live ? ' The last row and any month marked * include today\'s unlocked marks and today\'s financing estimate.' : ''}`; }
+};
+{ const l0 = M.eod.lock; M.eod.lock = function () { const had = !!(D.eod && D.eod[D.val]); l0.call(this); const rec = D.eod && D.eod[D.val]; if (had || !rec) return;
+    try { const days = rec.finDays || 1; rec.finBy = Object.fromEntries(finPerDay().rows.map(r => [r.id, r.usd * days])); } catch (e) { /* no financing rows */ }
+    if (rec.prev && D.eod[rec.prev]) rec.cf = fqFlows(rec.prev, rec.date, D.eod[rec.prev].pvBy || {}); dsave(); }; }
+
+/* ---------- strategy backtests: test a curve rule on history before trading it ----------
+   A rule turns a daily series (a yield, a spread b − a, or a fly 2b − a − c, all in bp) into a position of −1, 0 or +1 unit of DV01 per leg.
+   The signal is read at a close and the trade is done at the next close, so the test never uses a price it could not have traded. Every
+   change of position pays the half bid/offer on each leg's DV01 (a fly's legs weigh 1, 2 and 1). P&L is from the change in the series only:
+   carry and roll-down are left out, which matters for trades held for months. */
+D.btRuns = D.btRuns || [];
+D.btCfg = Object.assign({ src: 'ust', expr: 'spread', a: '2Y', b: '10Y', c: '30Y', rule: 'mr', L: 63, E: 2, X: 0.5, S: 3.5, H: 42, MA: 50, thr: 2, cost: 0.25, dv01: 10000 }, D.btCfg || {});
+const BTLEGS = { outright: 1, spread: 2, fly: 4 };
+function btSources() { const out = []; if (USF.M && USF.M.g && USF.M.g.d && USF.M.g.d.d.length) out.push(['ust', 'US Treasury yields (FRED, daily)']);
+  Object.keys(D.hist || {}).forEach(c => { try { R.parseHistory(D.hist[c]); out.push(['h:' + c, `${c} swap rates (your pasted history)`]); } catch (e) { /* unreadable */ } }); return out; }
+function btData(src) { // { dates: [iso], cols: [label], get(label) → [% or null] }
+  if (src === 'ust') { const g = USF.M && USF.M.g && USF.M.g.d; if (!g) return null; const have = UST.filter(([id]) => (g.s[id] || []).some(v => v !== null && v !== undefined));
+    return { dates: g.d, cols: have.map(x => x[1]), get: l => { const u = have.find(x => x[1] === l); return u ? g.s[u[0]].map(v => v === undefined ? null : v) : null; } }; }
+  const c = src.slice(2); let h; try { h = R.parseHistory(D.hist[c]); } catch (e) { return null; }
+  return { dates: h.dates.map(d => E.iso(d)), cols: h.cols, get: l => { const j = h.cols.indexOf(l); return j < 0 ? null : h.X.map(r => isFinite(r[j]) ? r[j] : null); } }; }
+function btExpr(data, expr, a, b, c) { const A = data.get(a), B = expr === 'outright' ? null : data.get(b), Cc = expr === 'fly' ? data.get(c) : null; if (!A || (expr !== 'outright' && !B) || (expr === 'fly' && !Cc)) return [];
+  const out = []; data.dates.forEach((d, k) => { const x = A[k], y = B ? B[k] : 0, z = Cc ? Cc[k] : 0; if (x === null || (B && y === null) || (Cc && z === null)) return;
+    out.push([d, expr === 'outright' ? x * 100 : expr === 'spread' ? (y - x) * 100 : (2 * y - x - z) * 100]); }); return out; }
+function btRun(xs, o) { const n = xs.length, x = xs.map(p => p[1]), z = new Array(n).fill(NaN), ma = new Array(n).fill(NaN), want = new Array(n).fill(0), why = new Array(n).fill('');
+  const legs = BTLEGS[o.expr] || 1, start = o.rule === 'mr' ? o.L : o.MA; if (n < start + 5) throw new Error(`needs more than ${start + 5} days of history; there are ${n}`);
+  let s = 0, held = 0;
+  for (let t = start; t < n; t++) {
+    if (o.rule === 'mr') { const w = x.slice(t - o.L, t), m = fqAvg(w), sd = fqSd(w); z[t] = sd > 0 ? (x[t] - m) / sd : NaN; ma[t] = m;
+      if (s === 0) { if (z[t] >= o.E) { s = -1; held = 0; why[t] = 'enter'; } else if (z[t] <= -o.E) { s = 1; held = 0; why[t] = 'enter'; } }
+      else { held++; if ((s < 0 && z[t] <= o.X) || (s > 0 && z[t] >= -o.X)) { s = 0; why[t] = 'target'; } else if ((s < 0 && z[t] >= o.S) || (s > 0 && z[t] <= -o.S)) { s = 0; why[t] = 'stop'; } else if (held >= o.H) { s = 0; why[t] = 'time'; } } }
+    else { const m = fqAvg(x.slice(t - o.MA + 1, t + 1)); ma[t] = m; const d = x[t] - m, ns = d > o.thr ? 1 : d < -o.thr ? -1 : s; if (ns !== s) { why[t] = s ? 'flip' : 'enter'; s = ns; } }
+    want[t] = s; }
+  const q = new Array(n).fill(0); for (let k = 1; k < n; k++) q[k] = want[k - 1]; // decided at close k−1, traded at close k
+  const days = [], trades = []; let cum = 0, open = null;
+  for (let k = start + 1; k < n; k++) {
+    const pnlMove = k > 0 ? q[k - 1] * (x[k] - x[k - 1]) : 0, ch = Math.abs(q[k] - q[k - 1]), costBp = ch * legs * o.cost, pnl = (pnlMove - costBp) * o.dv01; cum += pnl;
+    days.push({ d: xs[k][0], pnl, cum, pos: q[k], x: x[k], z: z[k], ma: ma[k] });
+    if (open) { open.bp += pnlMove; open.cost += q[k] !== open.dir ? legs * o.cost : 0; }
+    if (q[k] !== q[k - 1]) { if (open) { open.exit = xs[k][0]; open.xOut = x[k]; open.days = k - open.k0; open.reason = why[k - 1] || 'flip'; open.usd = (open.bp - open.cost) * o.dv01; trades.push(open); open = null; }
+      if (q[k]) open = { entry: xs[k][0], k0: k, dir: q[k], xIn: x[k], bp: 0, cost: legs * o.cost }; } }
+  if (open) { open.exit = null; open.xOut = x[n - 1]; open.days = n - 1 - open.k0; open.reason = 'still open'; open.usd = (open.bp - open.cost) * o.dv01; trades.push(open); }
+  const pl = days.map(d => d.pnl), sd = fqSd(pl); let pk = 0, mdd = 0; days.forEach(d => { pk = Math.max(pk, d.cum); mdd = Math.min(mdd, d.cum - pk); });
+  const closed = trades.filter(t => t.exit), half = Math.floor(days.length / 2), sh = a => { const s2 = fqSd(a); return s2 > 0 ? fqAvg(a) / s2 * Math.sqrt(252) : NaN; };
+  return { days, trades, legs, start: xs[start][0], end: xs[n - 1][0], now: { x: x[n - 1], z: z[n - 1], ma: ma[n - 1], want: want[n - 1] },
+    st: { total: cum, sharpe: sd > 0 ? fqAvg(pl) / sd * Math.sqrt(252) : NaN, mdd, n: trades.length, win: closed.length ? closed.filter(t => t.usd > 0).length / closed.length : NaN,
+      hold: closed.length ? fqAvg(closed.map(t => t.days)) : NaN, inMkt: days.length ? days.filter(d => d.pos).length / days.length : NaN, costUsd: trades.reduce((a, t) => a + t.cost * o.dv01, 0),
+      h1: sh(pl.slice(0, half)), h2: sh(pl.slice(half)), p1: pl.slice(0, half).reduce((a, v) => a + v, 0), p2: pl.slice(half).reduce((a, v) => a + v, 0) } }; }
+const btTen = l => /^\d+Y$/.test(l) ? l.slice(0, -1) + 's' : l; // 2Y → 2s, as traders say 2s10s
+function btName(o) { return o.expr === 'outright' ? `${o.a} yield` : o.expr === 'spread' ? `${btTen(o.a)}${btTen(o.b)}` : `${btTen(o.a)}${btTen(o.b)}${btTen(o.c)} fly`; }
+function btSide(o, dir) { if (o.expr === 'outright') return dir > 0 ? 'pay / short duration' : 'receive / long duration'; if (o.expr === 'spread') return dir > 0 ? 'steepener' : 'flattener'; return dir > 0 ? 'sell the belly (fly up)' : 'buy the belly (fly down)'; }
+M.bt = {
+  title: 'Backtests',
+  html: () => `<div class="head2"><div><h2>Strategy backtests</h2><p class="lede">Test a curve rule on history before trading it: mean reversion of a spread, fly or yield back to its recent average, or a trend rule that follows it away. The trade is done at the close after the signal, every change pays bid/offer on each leg, and positions are sized at a fixed DV01 per leg.</p></div><div class="kpis" id="bt-kpi"></div></div>
+  <div class="grid"><div><div class="form">${fSel('bt-src', 'History', [['ust', 'US Treasury yields (FRED, daily)']], D.btCfg.src)}${fSel('bt-expr', 'Expression', [['spread', 'Spread (b − a)'], ['fly', 'Fly (2b − a − c)'], ['outright', 'Single yield (a)']], D.btCfg.expr)}
+    ${fSel('bt-a', 'Leg a', [[D.btCfg.a, D.btCfg.a]], D.btCfg.a)}${fSel('bt-b', 'Leg b', [[D.btCfg.b, D.btCfg.b]], D.btCfg.b)}${fSel('bt-c', 'Leg c (fly)', [[D.btCfg.c, D.btCfg.c]], D.btCfg.c)}
+    ${fSel('bt-rule', 'Rule', [['mr', 'Mean reversion (z-score)'], ['trend', 'Trend (moving average)']], D.btCfg.rule)}${fNum('bt-L', 'z-score look-back', D.btCfg.L, { u: 'days' })}${fNum('bt-E', 'Enter at |z| ≥', D.btCfg.E)}${fNum('bt-X', 'Take profit at |z| ≤', D.btCfg.X)}${fNum('bt-S', 'Stop at |z| ≥', D.btCfg.S)}${fNum('bt-H', 'Longest hold', D.btCfg.H, { u: 'days' })}
+    ${fNum('bt-MA', 'Moving average (trend)', D.btCfg.MA, { u: 'days' })}${fNum('bt-thr', 'Trend band around it', D.btCfg.thr, { u: 'bp' })}${fNum('bt-cost', 'Half bid/offer per leg', D.btCfg.cost, { u: 'bp' })}${fNum('bt-dv', 'DV01 per leg', D.btCfg.dv01, { u: 'USD' })}</div>
+    <div class="row"><button type="button" class="b" id="bt-go">Run backtest</button><button type="button" class="b g" id="bt-save">Save this run</button></div><p class="note" id="bt-msg" role="status"></p></div>
+  <div><h3>Cumulative P&L</h3><div class="fig sm" id="bt-eq"></div><h3 id="bt-xh">The series and the trades</h3><div class="fig sm" id="bt-x"></div><p class="note" id="bt-now"></p></div></div>
+  <h3>Trades</h3><div class="scroll"><table class="stack" id="bt-t"></table></div>
+  <h3>Saved runs</h3><div class="scroll"><table class="stack" id="bt-r"></table></div><p class="note" id="bt-n"></p>`,
+  init() { const re = () => { this.opts(); };
+    ['bt-src', 'bt-expr'].forEach(id => $(id).addEventListener('change', re));
+    $('bt-go').addEventListener('click', () => { this.read(); dsave(); this.run(); });
+    $('bt-save').addEventListener('click', () => { const r = this.last; if (!r) { $('bt-msg').textContent = 'Run a backtest first.'; return; } const o = r.o, s = r.res.st;
+      D.btRuns = [...D.btRuns, { at: jNow(), src: o.src, name: btName(o), rule: o.rule === 'mr' ? `mean reversion, ${o.L}d, in ${o.E} out ${o.X} stop ${o.S}, ≤${o.H}d` : `trend, ${o.MA}d MA ± ${o.thr} bp`, cost: o.cost, from: r.res.start, to: r.res.end, total: s.total, sharpe: s.sharpe, mdd: s.mdd, n: s.n, win: s.win }].slice(-15); dsave(); audit('backtest saved', btName(o), `${short(s.total, 'USD')}, Sharpe ${isFinite(s.sharpe) ? s.sharpe.toFixed(2) : '—'}`); this.saved(); $('bt-msg').textContent = 'Saved.'; }); },
+  read() { const c = D.btCfg; ['src', 'expr', 'a', 'b', 'c', 'rule'].forEach(k => { const v = V('bt-' + k); if (v) c[k] = v; });
+    [['L', 'bt-L'], ['E', 'bt-E'], ['X', 'bt-X'], ['S', 'bt-S'], ['H', 'bt-H'], ['MA', 'bt-MA'], ['thr', 'bt-thr'], ['cost', 'bt-cost'], ['dv01', 'bt-dv']].forEach(([k, id]) => { const v = V(id); if (isFinite(v) && v >= 0) c[k] = v; });
+    c.L = Math.max(10, Math.round(c.L)); c.MA = Math.max(5, Math.round(c.MA)); c.H = Math.max(1, Math.round(c.H)); },
+  opts() { const src = btSources(), c = D.btCfg, sel = (id, opts, v) => { const e = $(id); if (!e) return; e.innerHTML = opts.map(([k, l]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(l)}</option>`).join(''); };
+    const cur = V('bt-src') || c.src; sel('bt-src', src.length ? src : [['ust', 'US Treasury yields (loading)']], src.some(s => s[0] === cur) ? cur : (src[0] || ['ust'])[0]);
+    const data = btData(V('bt-src')), cols = data ? data.cols : [], pick = (v, i) => cols.includes(v) ? v : cols[Math.min(i, cols.length - 1)];
+    sel('bt-a', cols.map(x => [x, x]), pick(V('bt-a') || c.a, 0)); sel('bt-b', cols.map(x => [x, x]), pick(V('bt-b') || c.b, Math.floor(cols.length / 2))); sel('bt-c', cols.map(x => [x, x]), pick(V('bt-c') || c.c, cols.length - 1));
+    const ex = V('bt-expr'); $('bt-b').closest('label').style.display = ex === 'outright' ? 'none' : ''; $('bt-c').closest('label').style.display = ex === 'fly' ? '' : 'none'; },
+  saved() { const fmt = x => short(x, 'USD');
+    table('bt-r', ['Saved', 'History', 'Trade', 'Rule', 'Costs', 'Period', 'P&L', 'Sharpe', 'Max drawdown', 'Trades', 'Win rate'], D.btRuns.slice().reverse().map(r => [esc(r.at.slice(0, 16).replace('T', ' ')), esc(r.src === 'ust' ? 'UST' : r.src.slice(2) + ' swaps'), esc(r.name), esc(r.rule), `${r.cost} bp`, `${esc(r.from)} to ${esc(r.to)}`, `<span class="${sgnCls(r.total)}">${fmt(r.total)}</span>`, isFinite(r.sharpe) ? r.sharpe.toFixed(2) : '—', fmt(r.mdd), String(r.n), fqPct(r.win, 0)]), 'stack'); },
+  run() { this.opts(); this.saved(); const o = { ...D.btCfg, src: V('bt-src') || D.btCfg.src, a: V('bt-a'), b: V('bt-b'), c: V('bt-c'), expr: V('bt-expr'), rule: V('bt-rule') }, data = btData(o.src), fmt = x => short(x, 'USD');
+    if (!data && USF.status === 'loading') setTimeout(() => { if (ACTIVE === 'bt') runMod('bt'); }, 2500);
+    if (!data) { $('bt-kpi').innerHTML = kpi('History', '—', '', USF.status === 'loading' ? 'loading the FRED file' : 'none loaded'); $('bt-msg').textContent = 'No history yet: the US Treasury file loads with the US live pages, or paste a swap-rate history on Trading: Curve RV.'; return; }
+    if ((o.expr === 'spread' && o.a === o.b) || (o.expr === 'fly' && (o.a === o.b || o.b === o.c || o.a === o.c))) { $('bt-msg').textContent = 'Pick different tenors for the legs.'; return; }
+    const xs = btExpr(data, o.expr, o.a, o.b, o.c); let res; try { res = btRun(xs, o); } catch (e) { $('bt-msg').textContent = 'Cannot run: ' + e.message; $('bt-kpi').innerHTML = ''; return; }
+    this.last = { o, res }; $('bt-msg').textContent = `${btName(o)}, ${xs.length} days of history from ${xs[0][0]} to ${xs[xs.length - 1][0]}; trading from ${res.start}.`;
+    const s = res.st, now = res.now, few = s.n < 10;
+    $('bt-kpi').innerHTML = [kpi('P&L', fmt(s.total), s.total < 0 ? 'm' : 'n', `at ${fmt(o.dv01)} DV01 per leg, after ${fmt(s.costUsd)} of costs`), kpi('Sharpe', isFinite(s.sharpe) ? s.sharpe.toFixed(2) : '—', s.sharpe < 0 ? 'm' : 'n', 'daily P&L, annualised'), kpi('Max drawdown', fmt(s.mdd), s.mdd < 0 ? 'm' : 'n'),
+      kpi('Trades', String(s.n), few ? 'w' : '', few ? 'too few to trust' : `${fqPct(s.win, 0)} won`), kpi('Average hold', isFinite(s.hold) ? s.hold.toFixed(0) + ' days' : '—'), kpi('Time in the market', fqPct(s.inMkt, 0))].join('');
+    plot($('bt-eq'), { label: 'Cumulative P&L, USD', series: [{ pts: res.days.map(d => [E.parseDate(d.d), d.cum]), c: C.pr, main: true }], xf: t => E.fmtD(t).slice(-8), yf: y => short(y, 'USD'), ml: 66 });
+    const tx = d => E.parseDate(d), ins = res.trades.map(t => [tx(t.entry), t.xIn]), outs = res.trades.filter(t => t.exit).map(t => [tx(t.exit), t.xOut]);
+    $('bt-xh').textContent = `${btName(o)} (bp), with entries and exits`;
+    plot($('bt-x'), { label: btName(o), series: [{ pts: xs.map(p => [tx(p[0]), p[1]]), c: C.ink, w: 1.5, main: true }, { pts: res.days.map(d => [tx(d.d), d.ma]), c: C.mut, w: 1, dash: true }, { pts: ins, c: C.pr, dots: true, r: 4 }, { pts: outs, c: C.ca, dots: true, r: 3 }], xf: t => E.fmtD(t).slice(-8), yf: y => y.toFixed(0), ml: 50, note: 'dots: entries and exits · dashed: the average' });
+    const wantTxt = now.want ? `hold a ${btSide(o, now.want)}` : 'stay flat';
+    $('bt-now').textContent = `Today the rule says ${wantTxt}: ${btName(o)} at ${now.x.toFixed(1)} bp${o.rule === 'mr' && isFinite(now.z) ? `, z-score ${now.z.toFixed(2)} against its ${o.L}-day average of ${now.ma.toFixed(1)} bp` : isFinite(now.ma) ? `, ${o.MA}-day average ${now.ma.toFixed(1)} bp` : ''}. Robustness: first half ${fmt(s.p1)} (Sharpe ${isFinite(s.h1) ? s.h1.toFixed(2) : '—'}), second half ${fmt(s.p2)} (Sharpe ${isFinite(s.h2) ? s.h2.toFixed(2) : '—'}).`;
+    table('bt-t', ['Entry', 'Exit', 'Position', 'Level in', 'Level out', 'Days', 'Move captured', 'Costs', 'P&L', 'Why it closed'], res.trades.slice().reverse().map(t => [esc(t.entry), t.exit ? esc(t.exit) : '—', esc(btSide(o, t.dir)), t.xIn.toFixed(1), t.xOut.toFixed(1), String(t.days), `${t.bp >= 0 ? '+' : '−'}${Math.abs(t.bp).toFixed(1)} bp`, `${t.cost.toFixed(2)} bp`, `<span class="${sgnCls(t.usd)}">${fmt(t.usd)}</span>`, esc({ target: 'back to the average', stop: 'stop-loss', time: 'longest hold reached', flip: 'signal flipped', enter: 'signal flipped', 'still open': 'still open' }[t.reason] || t.reason)]), 'stack');
+    $('bt-n').textContent = `Sizing: ${fmt(o.dv01)} DV01 on each leg${o.expr === 'fly' ? ', 2× on the belly' : ''}, so a 1 bp move in the ${o.expr === 'outright' ? 'yield' : o.expr} is ${fmt(o.dv01)}. Costs: ${o.cost} bp on each leg's DV01 every time the position changes (${BTLEGS[o.expr]} leg-units per change). P&L is the change in the series only; carry and roll-down are not included, and US Treasury constant-maturity yields are a proxy for on-the-run bonds. Rules and settings chosen after seeing this history will look better than they would trade: compare the two halves before trusting a result.`; }
+};
+
+/* ---------- order stage: request quotes from a dealer panel, fill all or part, measure the cost against mid ----------
+   A request for quotes (RFQ) goes to several simulated dealers. Each quotes mid plus a spread that varies by dealer and widens with size;
+   one may be axed and quote inside, some decline, and each says how much of the size it will do. Quotes live for a set number of seconds.
+   Hitting a quote books a trade at the dealer's level: swaps, FRAs and futures carry it in their rate or price (an embedded cost); bonds
+   and options are booked at mid terms with the difference charged as a cost. A partial fill leaves the rest open to quote again. */
+D.orders = D.orders || []; D.oqCfg = Object.assign({ n: 4, life: 30, partial: true }, D.oqCfg || {});
+const OQ = { timer: null };
+const OQDLR = [['CP-A', 'Dealer bank A'], ['CP-B', 'Dealer bank B'], ['CP-C', 'Dealer bank C'], ['CP-D', 'Dealer bank D'], ['CP-E', 'Dealer bank E']];
+const oqSizeKey = t => t.type === 'bond' ? 'face' : t.type === 'fut' ? 'qty' : 'notional';
+const oqCleared = t => ['swap', 'fra', 'fut'].includes(t.type);
+function oqSpec(t, ev = denv()) { // mid, our side (+1: we pay up or buy), half spread, value of one quote unit for the whole size (trade ccy), size against a standard
+  const r = R.price(t, ev), C = costCfg(), fxu = usdOfC(t.ccy);
+  if (t.type === 'swap') { const p = Math.abs(r.par) < 1 ? r.par * 100 : r.par, y = isFinite(r.end) ? (r.end - E.parseDate(D.val)) / 365 : yrsOf(t.tenor || '5Y');
+    return { kind: 'rate', mid: p, side: t.payFixed ? 1 : -1, hs: (JSPR[nearestLbl(Object.keys(JSPR), y)] || 0.4) / 100, dp: 4, per: Math.abs(r.dv01) * 100, size: Math.abs(r.dv01) / fxu, std: 25000, emb: true }; }
+  if (t.type === 'fra') return { kind: 'rate', mid: r.par * 100, side: t.payFixed ? 1 : -1, hs: 0.005, dp: 4, per: Math.abs(r.dv01) * 100, size: Math.abs(r.dv01) / fxu, std: 25000, emb: true };
+  if (t.type === 'bond') return { kind: 'price', mid: r.clean, side: +t.face > 0 ? 1 : -1, hs: C.bond32 / 32, dp: 4, per: Math.abs(+t.face) / 100, size: Math.abs(+t.face) / fxu, std: 50e6, emb: false };
+  if (t.type === 'fut') { const bpv = (D.markets[t.ccy].fut || {}).bpValue || 25; return { kind: 'fut', mid: r.px, side: +t.qty > 0 ? 1 : -1, hs: C.futBp / 100, dp: 4, per: Math.abs(+t.qty) * 100 * bpv, size: Math.abs(+t.qty), std: 1000, emb: true }; }
+  if (t.type === 'swaption') return { kind: 'vol', mid: r.volBp, side: t.long !== false ? 1 : -1, hs: C.optVolBp, dp: 2, per: Math.abs(r.vega), size: Math.abs(r.vega) / fxu, std: 25000, emb: false };
+  if (t.type === 'cap') { const v0 = +t.volBp || 100, vg = R.price({ ...t, volBp: v0 + 1 }, ev).pv - r.pv; return { kind: 'vol', mid: v0, side: t.long !== false ? 1 : -1, hs: C.optVolBp, dp: 2, per: Math.abs(vg), size: Math.abs(vg) / fxu, std: 25000, emb: false }; }
+  return null; }
+const oqLvl = (sp, q) => sp.kind === 'rate' ? `${q.toFixed(4)}%` : sp.kind === 'vol' ? `${q.toFixed(2)} bp vol` : q.toFixed(4);
+const oqVsMid = (sp, q) => { const d = sp.side * (q - sp.mid); return sp.kind === 'price' ? `${d >= 0 ? '+' : '−'}${Math.abs(d * 32).toFixed(2)}/32` : sp.kind === 'vol' ? `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} bp vol` : `${d >= 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(2)} bp`; };
+const oqDesc = o => `${o.t.label || R.TYPES[o.t.type] || o.t.type}, ${o.t.ccy} ${o.k === 'qty' ? Math.abs(o.size) + ' contracts' : short(o.size, o.t.ccy)}`;
+function oqRound(o, x) { if (o.k === 'qty') return Math.max(0, Math.round(x)); const u = o.size >= 5e6 ? 1e5 : 1e3; return Math.round(x / u) * u; }
+function oqRfq(o) { const ev = denv(), sp = oqSpec({ ...o.t, [o.k]: o.sign * (o.size - o.filled) }, ev); if (!sp) throw new Error('this product cannot be quoted');
+  const n = Math.max(2, Math.min(5, Math.round(D.oqCfg.n) || 4)), pool = OQDLR.map(x => x[0]).sort(() => Math.random() - 0.5).slice(0, n), big = Math.max(1, sp.size / sp.std), widen = 1 + 0.35 * (Math.sqrt(big) - 1);
+  const axe = Math.random() < 0.35 ? Math.floor(Math.random() * n) : -1, exp = Date.now() + Math.max(5, +D.oqCfg.life || 30) * 1000;
+  let qs = pool.map((d, i) => { if (Math.random() < 0.15) return { d, pass: true };
+    const f = (0.75 + Math.random() * 0.9) * widen, skew = (Math.random() - 0.5) * 0.4 * sp.hs + (i === axe ? -0.8 * sp.hs : 0), q = sp.mid + sp.side * (sp.hs * f + skew);
+    return { d, q: +q.toFixed(sp.dp), max: Math.min(1, 0.35 + Math.random() * (big > 1 ? 1.1 : 1.6)), exp, axe: i === axe }; });
+  if (qs.filter(x => !x.pass).length < 2) qs = qs.map((x, i) => x.pass && i < 2 ? { d: x.d, q: +(sp.mid + sp.side * sp.hs * 1.3).toFixed(sp.dp), max: 1, exp } : x);
+  o.spec = sp; o.quotes = qs.sort((a, b) => (a.pass ? 1 : 0) - (b.pass ? 1 : 0) || sp.side * (a.q - b.q)); o.rfq = (o.rfq || 0) + 1; o.qAt = jNow(); }
+function oqNew(t) { let sp; try { sp = oqSpec(t); } catch (e) { jToast('Cannot quote: ' + e.message); return null; }
+  if (!sp) { jToast(`Quotes are not set up for ${R.TYPES[t.type] || t.type}: book it from the ticket.`); return null; }
+  const k = oqSizeKey(t), size = Math.abs(+t[k] || 0); if (!(size > 0)) { jToast('Give the trade a size first.'); return null; }
+  const last = D.orders.reduce((m, x) => Math.max(m, +String(x.id).slice(1) || 0), 0), o = { id: 'O' + (last + 1), at: jNow(), date: D.val, t: clone(t), k, size, sign: Math.sign(+t[k]) || 1, filled: 0, fills: [], status: 'open', rfq: 0, quotes: [] };
+  delete o.t.id; try { oqRfq(o); } catch (e) { jToast(e.message); return null; }
+  D.orders = [...D.orders, o].slice(-200); audit('rfq', o.id, `${oqDesc(o)}: ${o.quotes.filter(q => !q.pass).length} of ${o.quotes.length} dealers quoted`); dsave(); return o; }
+function oqCpty(d) { D.cptys = D.cptys || []; if (D.cptys.some(c => c.id === d)) return; const n = (OQDLR.find(x => x[0] === d) || [d, d])[1];
+  D.cptys.push({ id: d, name: n, cdsBp: 80, rec: 0.4, csa: 'vm', th: 0, mta: 250000, mpor: 10, ccy: 'USD' }); audit('counterparty added', d, 'added for an RFQ fill (CSA with daily variation margin, CDS 80 bp; edit on Risk: XVA)'); }
+function oqExec(id, i) { if (!jNeed('trader', 'Executing an order')) return; const o = D.orders.find(x => x.id === id); if (!o || !['open', 'part'].includes(o.status)) return;
+  const q = o.quotes[i]; if (!q || q.pass || q.used) return; if (Date.now() > q.exp) { jToast('That quote has expired: ask again.'); M.orders.run(); return; }
+  const rem = o.size - o.filled; if (q.max < 1 && !D.oqCfg.partial) { jToast(`${q.d} will only do part of the size. Allow partial fills, or ask again.`); return; }
+  const fill = oqRound(o, Math.min(rem, rem * q.max)) || (o.k === 'qty' ? 1 : rem); if (!(fill > 0)) return;
+  const sp = o.spec, t = clone(o.t), frac = fill / (o.size - o.filled); t[o.k] = o.sign * fill; if (t.type === 'bond' && t.notional !== undefined) t.notional = t.face;
+  t.cpty = oqCleared(t) ? 'CCP' : q.d; t.tradeDate = D.val; t.rfq = { order: o.id, dealer: q.d, level: q.q, mid: +sp.mid.toFixed(sp.dp + 2) }; t.label = `${o.t.label || R.TYPES[t.type] || t.type} (${o.id}, ${q.d})`;
+  if (sp.emb) { if (t.type === 'fut') t.px = q.q; else t.K = q.q; }
+  const slip = sp.side * (q.q - sp.mid) * sp.per * frac, how = `${q.d} at ${oqLvl(sp, q.q)} against mid ${oqLvl(sp, sp.mid)}`;
+  try { R.ensureBooked(t, D.val); } catch (e) { jToast(e.message); return; } if (!oqCleared(t)) oqCpty(q.d);
+  bookTrades([t], sp.emb ? { embedded: { amt: -slip, how } } : { cost: { amt: -slip, how } }, () => {
+    o.filled = Math.min(o.size, o.filled + fill); o.fills.push({ d: q.d, size: fill, q: q.q, mid: sp.mid, usd: slip / usdOfC(t.ccy), id: t.id, at: jNow(), best: o.quotes.filter(x => !x.pass).every(x => sp.side * (q.q - x.q) <= 1e-12) });
+    o.quotes.forEach(x => { x.used = true; }); o.status = o.size - o.filled <= (o.k === 'qty' ? 0 : 1e-6 * o.size) ? 'filled' : 'part';
+    audit('fill', o.id, `${short(fill, o.k === 'qty' ? '' : t.ccy)} with ${q.d} at ${oqLvl(sp, q.q)} (${oqVsMid(sp, q.q)} vs mid), trade ${t.id}`); dsave();
+    jToast(`${o.status === 'filled' ? 'Filled' : 'Part filled'}: ${t.id} with ${q.d} at ${oqLvl(sp, q.q)}${o.status === 'part' ? `; ${short(o.size - o.filled, o.k === 'qty' ? '' : t.ccy)} left` : ''}.`); runMod('orders'); }); }
+M.orders = {
+  title: 'Orders and RFQs',
+  html: () => `<div class="head2"><div><h2>Orders and RFQs</h2><p class="lede">Ask several dealers for a price instead of trading at an assumed mid. Each dealer quotes mid plus its own spread, which widens with size; one may be axed and quote inside; some will only do part of the size. Hit the best quote, fill the rest later, and see what execution cost against mid.</p></div><div class="kpis" id="oq-kpi"></div></div>
+  <div class="grid"><div id="oq-live"></div><div><h3>RFQ settings</h3><div class="form">${fNum('oq-n', 'Dealers asked', D.oqCfg.n)}${fNum('oq-life', 'Quotes live for', D.oqCfg.life, { u: 'seconds' })}${fChk('oq-part', 'Allow partial fills', D.oqCfg.partial)}</div>
+  <div class="row"><button type="button" class="b g" id="oq-save">Save settings</button></div><p class="note">Start an RFQ from the trade ticket on Trading: Workspace (the quick swap ticket or any product). Swaps, FRAs and futures clear through the CCP; bonds and options face the dealer you hit.</p></div></div>
+  <h3>Order blotter</h3><div class="scroll"><table class="stack" id="oq-t"></table></div><h3>Fills</h3><div class="scroll"><table class="stack" id="oq-f"></table></div><p class="note" id="oq-n"></p>`,
+  init() {
+    $('oq-save').addEventListener('click', () => { const n = V('oq-n'), l = V('oq-life'); D.oqCfg = { n: Math.max(2, Math.min(5, Math.round(n) || 4)), life: Math.max(5, Math.round(l) || 30), partial: !!V('oq-part') }; dsave(); jToast('RFQ settings saved.'); this.run(); });
+    $('p-orders').addEventListener('click', e => { const b = e.target.closest('button[data-oq]'); if (!b) return; const o = D.orders.find(x => x.id === b.dataset.id); if (!o) return; const a = b.dataset.oq;
+      if (a === 'hit') oqExec(o.id, +b.dataset.i);
+      else if (a === 'again') { if (!jNeed('trader', 'Requesting quotes')) return; try { oqRfq(o); audit('rfq', o.id, `asked again for ${short(o.size - o.filled, o.k === 'qty' ? '' : o.t.ccy)}`); dsave(); } catch (x) { jToast(x.message); } this.run(); }
+      else if (a === 'cancel') { o.status = o.filled ? 'part-cancelled' : 'cancelled'; o.quotes.forEach(x => { x.used = true; }); audit('order cancelled', o.id, o.filled ? `rest of ${short(o.size - o.filled, o.k === 'qty' ? '' : o.t.ccy)} cancelled` : 'cancelled before any fill'); dsave(); this.run(); }
+      else if (a === 'open') { OQ.sel = o.id; this.run(); } }); },
+  live() { const o = D.orders.find(x => x.id === OQ.sel && ['open', 'part'].includes(x.status)) || [...D.orders].reverse().find(x => ['open', 'part'].includes(x.status)); const box = $('oq-live');
+    if (!o) { box.innerHTML = '<h3>Live order</h3><p class="note">No open order. Use “Request quotes” on the Workspace ticket.</p>'; return false; }
+    OQ.sel = o.id; const sp = o.spec, now = Date.now(), rem = o.size - o.filled, unit = o.k === 'qty' ? '' : o.t.ccy;
+    const rows = o.quotes.map((q, i) => { if (q.pass) return `<tr><td>${esc(q.d)}</td><td colspan="5" class="note">declined to quote</td></tr>`; const left = Math.max(0, Math.ceil((q.exp - now) / 1000)), dead = q.used || left <= 0;
+      return `<tr${dead ? ' class="dim"' : ''}><td>${esc(q.d)}${q.axe ? ' <span class="chip confirmed">axed</span>' : ''}</td><td class="num">${oqLvl(sp, q.q)}</td><td class="num">${oqVsMid(sp, q.q)}</td><td class="num">${q.max >= 1 ? 'full size' : short(oqRound(o, rem * q.max), unit)}</td><td class="num oq-ttl" data-exp="${q.exp}">${q.used ? 'done' : left > 0 ? left + 's' : 'expired'}</td><td><button type="button" class="b" data-oq="hit" data-id="${esc(o.id)}" data-i="${i}"${dead ? ' disabled' : ''}>${sp.side > 0 ? (sp.kind === 'rate' ? 'Pay' : 'Buy') : (sp.kind === 'rate' ? 'Receive' : 'Sell')}</button></td></tr>`; }).join('');
+    box.innerHTML = `<h3>Live order ${esc(o.id)}</h3><p>${esc(oqDesc(o))} · ${sp.side > 0 ? (sp.kind === 'rate' ? 'paying fixed' : 'buying') : (sp.kind === 'rate' ? 'receiving fixed' : 'selling')} · mid <b>${oqLvl(sp, sp.mid)}</b> · ${o.filled ? `filled ${short(o.filled, unit)}, ${short(rem, unit)} to go` : 'nothing filled yet'} · RFQ ${o.rfq} at ${esc(o.qAt.slice(11, 19))} UTC</p>
+      <div class="scroll"><table class="stack"><thead><tr><th>Dealer</th><th>Quote</th><th>Against mid</th><th>Will do</th><th>Live</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="row"><button type="button" class="b g" data-oq="again" data-id="${esc(o.id)}">Ask again${o.filled ? ' for the rest' : ''}</button><button type="button" class="b g" data-oq="cancel" data-id="${esc(o.id)}">Cancel ${o.filled ? 'the rest' : 'order'}</button></div>`;
+    return o.quotes.some(q => !q.pass && !q.used && q.exp > now); },
+  tick() { const els = document.querySelectorAll('#oq-live .oq-ttl'); let any = false; els.forEach(el => { const left = Math.ceil((+el.dataset.exp - Date.now()) / 1000); if (el.textContent === 'done') return; if (left > 0) { el.textContent = left + 's'; any = true; } else if (el.textContent !== 'expired') { el.textContent = 'expired'; const b = el.parentNode.querySelector('button'); if (b) b.disabled = true; el.parentNode.classList.add('dim'); } });
+    if (!any || ACTIVE !== 'orders') { clearInterval(OQ.timer); OQ.timer = null; } },
+  run() { const liveQ = this.live(), fmt = x => short(x, 'USD');
+    if (liveQ && !OQ.timer) OQ.timer = setInterval(() => this.tick(), 1000);
+    const fills = D.orders.flatMap(o => o.fills.map(f => ({ o, f }))), cost = fills.reduce((a, x) => a + x.f.usd, 0), done = D.orders.filter(o => !['open', 'part'].includes(o.status)), asked = done.reduce((a, o) => a + o.size, 0), got = done.reduce((a, o) => a + o.filled, 0);
+    $('oq-kpi').innerHTML = [kpi('Open orders', String(D.orders.filter(o => ['open', 'part'].includes(o.status)).length)), kpi('Fills', String(fills.length)), kpi('Cost against mid', fmt(cost), cost > 0 ? 'm' : 'n', 'paid away on all fills'),
+      kpi('Best quote taken', fills.length ? fqPct(fills.filter(x => x.f.best).length / fills.length, 0) : '—', '', 'of fills'), kpi('Fill ratio', asked ? fqPct(got / asked, 0) : '—', '', 'closed orders, size filled ÷ asked')].join('');
+    const st = s => `<span class="chip ${s === 'filled' ? 'confirmed' : s === 'open' ? 'pending' : s === 'part' ? 'verified' : 'rejected'}">${esc({ open: 'open', part: 'part filled', filled: 'filled', cancelled: 'cancelled', 'part-cancelled': 'part filled, rest cancelled' }[s] || s)}</span>`;
+    table('oq-t', ['Order', 'When', 'Trade', 'Size', 'Filled', 'Average level', 'Mid at first RFQ', 'Cost against mid', 'RFQs', 'Status', ''], D.orders.slice().reverse().map(o => { const sp = o.spec, unit = o.k === 'qty' ? '' : o.t.ccy, f = o.fills, w = f.reduce((a, x) => a + x.size, 0), avg = w ? f.reduce((a, x) => a + x.q * x.size, 0) / w : NaN, c = f.reduce((a, x) => a + x.usd, 0);
+      return [esc(o.id), esc(o.at.slice(0, 16).replace('T', ' ')), esc(o.t.label || o.t.type), short(o.size, unit), short(o.filled, unit), isFinite(avg) ? oqLvl(sp, avg) : '—', f.length ? oqLvl(sp, f[0].mid) : oqLvl(sp, sp.mid), f.length ? `<span class="${sgnCls(-c)}">${fmt(c)}</span>` : '—', String(o.rfq), st(o.status), ['open', 'part'].includes(o.status) ? `<button type="button" class="b g" data-oq="open" data-id="${esc(o.id)}">Show</button>` : '']; }), 'stack');
+    table('oq-f', ['Trade', 'Order', 'Dealer', 'Size', 'Level', 'Against mid', 'Cost (USD)', 'Best quote?', 'When'], fills.slice().reverse().map(({ o, f }) => [esc(f.id), esc(o.id), esc(f.d), short(f.size, o.k === 'qty' ? '' : o.t.ccy), oqLvl(o.spec, f.q), oqVsMid({ ...o.spec, mid: f.mid }, f.q), `<span class="${sgnCls(-f.usd)}">${fmt(f.usd)}</span>`, f.best ? 'yes' : 'no', esc(f.at.slice(0, 16).replace('T', ' '))]), 'stack');
+    $('oq-n').textContent = 'Dealer quotes are simulated around the desk mid: each dealer adds 0.75 to 1.65 times the half spread (the same half spreads as the cost model), wider for sizes above standard (25k DV01 for swaps and FRAs, 50 million face for bonds, 1,000 futures, 25k vega for options). Cost against mid is what the fills paid away; it goes into P&L and the fund\'s NAV as the trade\'s cost.'; }
+};
+{ const h0 = M.ws.html, i0 = M.ws.init;
+  M.ws.html = () => h0().replace('id="tk-book">Book trade</button>', 'id="tk-book">Book trade</button> <button type="button" class="b g" id="tk-rfq">Request quotes</button>');
+  M.ws.init = function () { i0.call(this); const b = $('tk-rfq'); if (!b) return;
+    b.addEventListener('click', () => { if (!jNeed('trader', 'Requesting quotes')) return; let t;
+      try { if (V('tk-prod') && V('tk-prod') !== 'quick') t = TKP.trade(true); else { const p = JWS.tk.par; if (!isFinite(p)) throw new Error('no mid: check the curve for this currency'); t = this.tkTrade(+p.toFixed(4)); } }
+      catch (e) { jToast(e.message); return; }
+      const o = oqNew(t); if (o) { OQ.sel = o.id; go('orders'); } }); }; }
+
+/* ---------- alerts: what needs attention now, in one list, with a count on the Dashboard ----------
+   Each alert has a key that includes what it is about, so acknowledging it hides that one until the situation changes. */
+D.alertAck = D.alertAck || {}; D.alertCfg = Object.assign({ notify: false }, D.alertCfg || {});
+const AL = { list: [], seen: new Set(), timer: null };
+function alCompute() { const out = [], add = (key, sev, title, detail, page) => out.push({ key, sev, title, detail, page });
+  try { const ev = denv(); (D.ideas || []).filter(i => !i.closed).forEach(i => { let m = null; try { m = R.ideaMark(ev, i); } catch (e) { m = null; } if (!m) return;
+      if (m.status === 'target hit') add(`idea-target:${i.name}:${i.entryDate}`, 'warn', `Idea at target: ${i.name}`, `moved ${m.move.toFixed(1)} bp in its favour (target ${i.target} bp); P&L ${short(m.pnl, i.ccy)}. Take profit or move the target.`, 'ideas');
+      if (m.status === 'stop hit') add(`idea-stop:${i.name}:${i.entryDate}`, 'high', `Idea stopped out: ${i.name}`, `moved ${Math.abs(m.move).toFixed(1)} bp against (stop ${i.stop} bp); P&L ${short(m.pnl, i.ccy)}. Close it or reset the stop.`, 'ideas'); }); } catch (e) { /* ideas not markable */ }
+  try { if (RISK) xLimits().filter(r => r.breach).forEach(r => add(`limit:${r.k}:${D.val}`, 'high', `Limit breach: ${r.label || r.k}`, `${short(r.v, 'USD')} against a limit of ${short(r.lim, 'USD')}.`, 'limits')); } catch (e) { /* risk not run */ }
+  D.book.filter(t => t.lim && !t.lim.reviewed && t.status !== 'terminated').forEach(t => add(`override:${t.id}`, 'warn', `Booked over a limit: ${t.id}`, `${t.label || t.type}: ${t.lim.why || 'limit override'}. Risk should review it.`, 'limits'));
+  try { const o = ORV.M; if (o && o.ok !== false && o.trades) { const sent = D.borSent || [], bor = sent.find(x => x.at === o.borAt) || sent[sent.length - 1], dm = new Map((bor ? bor.tr : []).map(x => [x[0], x])), acc = (D.orvAcc || {})[o.at] || {};
+      o.trades.forEach(([id, pv]) => { const d = dm.get(id); if (!d || acc[id] || ['swaption', 'bermudan', 'fut'].includes(d[4])) return; const diff = pv - d[1]; if (Math.abs(diff) > Math.max(500, 0.25 * Math.abs(d[2] || 0))) add(`orv:${o.at}:${id}`, 'high', `ORE break on ${id}`, `ORE ${short(pv, 'USD')} vs desk ${short(d[1], 'USD')} (${short(diff, 'USD')}) in the run of ${o.at.slice(0, 16).replace('T', ' ')} UTC.`, 'orv'); }); } } catch (e) { /* no ORE run */ }
+  try { const n = IDX.night; if (n && (n.ideas || []).length) add(`night:${n.at || n.asOf || ''}`, 'info', `${n.ideas.length} new idea${n.ideas.length > 1 ? 's' : ''} from the nightly run`, `generated ${String(n.at || n.asOf || '').slice(0, 16).replace('T', ' ')}; review them on Trade ideas.`, 'ideas'); } catch (e) { /* no ideas */ }
+  D.orders.filter(o => o.status === 'part').forEach(o => add(`order:${o.id}:${o.filled}`, 'info', `Order ${o.id} part filled`, `${short(o.size - o.filled, o.k === 'qty' ? '' : o.t.ccy)} of ${oqDesc(o)} still to do.`, 'orders'));
+  const pend = D.book.filter(t => t.wf === 'pending').length; if (pend) add(`pending:${pend}:${D.val}`, 'info', `${pend} trade${pend > 1 ? 's' : ''} waiting for verification`, 'Middle office must verify them before the day can be locked.', 'verify');
+  try { const h = +new Date(Date.now() + IST * 6e4).toISOString().slice(11, 13); if (D.val === todayIST() && h >= 19 && D.book.length && !(D.eod || {})[D.val]) add(`eod:${D.val}`, 'warn', 'Today\'s close is not locked', 'It is after 7 pm in Mumbai: run the end-of-day close so P&L, the fund NAV and the overnight ORE check have today.', 'eod'); } catch (e) { /* clock */ }
+  const rank = { high: 0, warn: 1, info: 2 }; return out.sort((a, b) => rank[a.sev] - rank[b.sev]); }
+function alRefresh() { AL.list = alCompute(); const open = AL.list.filter(a => !D.alertAck[a.key]), hot = open.filter(a => a.sev !== 'info').length;
+  const lbl = hot ? `Dashboard · ${hot}` : 'Dashboard', sec = SECTIONS.find(s => s.id === 'dash'); NAVT.alerts = open.length ? `Alerts · ${open.length}` : 'Alerts';
+  if (sec && sec.label !== lbl) { sec.label = lbl; try { renderNav(ACTIVE); } catch (e) { /* nav not ready */ } }
+  if (D.alertCfg.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') open.filter(a => a.sev !== 'info' && !AL.seen.has(a.key)).slice(0, 3).forEach(a => { try { new Notification('Rates Desk: ' + a.title, { body: a.detail, tag: a.key }); } catch (e) { /* not allowed here */ } });
+  open.forEach(a => AL.seen.add(a.key)); return open; }
+M.alerts = {
+  title: 'Alerts',
+  html: () => `<div class="head2"><div><h2>Alerts</h2><p class="lede">What needs attention now, in one place: ideas at their target or stop, limit breaches and trades booked over a limit, ORE breaks, new nightly ideas, part-filled orders, trades waiting for verification and an unlocked close. The count shows on Dashboard.</p></div><div class="kpis" id="al-kpi"></div></div>
+  <div class="row">${fChk('al-ntf', 'Also notify me in this browser', D.alertCfg.notify)}<button type="button" class="b g" id="al-ackall">Acknowledge all</button></div><p class="note" id="al-msg" role="status"></p>
+  <div class="scroll"><table class="stack" id="al-t"></table></div><h3>Acknowledged</h3><div class="scroll"><table class="stack" id="al-a"></table></div>`,
+  init() {
+    $('al-ntf').addEventListener('change', async () => { const on = !!V('al-ntf'); D.alertCfg.notify = on; dsave();
+      if (on) { try { if (typeof Notification === 'undefined') throw new Error('this browser view has no notifications'); const p = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+          $('al-msg').textContent = p === 'granted' ? 'Browser notifications are on for new high and warning alerts while the desk is open.' : 'The browser did not allow notifications; alerts still show here and on Dashboard.'; } catch (e) { $('al-msg').textContent = 'Notifications are not available here (' + e.message + '); alerts still show here and on Dashboard.'; } }
+      else $('al-msg').textContent = 'Browser notifications are off.'; });
+    $('al-ackall').addEventListener('click', () => { AL.list.forEach(a => { if (!D.alertAck[a.key]) D.alertAck[a.key] = jNow(); }); dsave(); this.run(); });
+    $('p-alerts').addEventListener('click', e => { const b = e.target.closest('button[data-al]'); if (!b) return; const k = b.dataset.k;
+      if (b.dataset.al === 'ack') D.alertAck[k] = jNow(); else if (b.dataset.al === 'undo') delete D.alertAck[k]; else if (b.dataset.al === 'go') { go(b.dataset.p); return; } dsave(); this.run(); });
+    if (!AL.timer) AL.timer = setInterval(() => { try { alRefresh(); if (ACTIVE === 'alerts') this.run(); } catch (e) { /* keep ticking */ } }, 30000); setTimeout(() => { try { alRefresh(); } catch (e) { /* first pass */ } }, 3000); },
+  run() { const open = alRefresh(), acked = AL.list.filter(a => D.alertAck[a.key]), sev = s => `<span class="chip ${s === 'high' ? 'rejected' : s === 'warn' ? 'pending' : 'verified'}">${s === 'high' ? 'act now' : s === 'warn' ? 'warning' : 'info'}</span>`;
+    // acknowledgements for alerts that no longer apply are dropped, so the store does not grow
+    const live = new Set(AL.list.map(a => a.key)); Object.keys(D.alertAck).forEach(k => { if (!live.has(k)) delete D.alertAck[k]; });
+    $('al-kpi').innerHTML = [kpi('Act now', String(open.filter(a => a.sev === 'high').length), open.some(a => a.sev === 'high') ? 'm' : 'n'), kpi('Warnings', String(open.filter(a => a.sev === 'warn').length), open.some(a => a.sev === 'warn') ? 'w' : 'n'), kpi('Info', String(open.filter(a => a.sev === 'info').length)), kpi('Acknowledged', String(acked.length))].join('');
+    table('al-t', ['', 'Alert', 'Detail', ''], open.map(a => [sev(a.sev), `<b>${esc(a.title)}</b>`, esc(a.detail), `<button type="button" class="b g" data-al="go" data-p="${esc(a.page)}" data-k="${esc(a.key)}">Open</button> <button type="button" class="b g" data-al="ack" data-k="${esc(a.key)}">Acknowledge</button>`]), 'stack');
+    if (!open.length) $('al-t').innerHTML = '<tbody><tr><td class="note">Nothing needs attention.</td></tr></tbody>';
+    table('al-a', ['', 'Alert', 'Acknowledged', ''], acked.map(a => [sev(a.sev), esc(a.title), esc(String(D.alertAck[a.key]).slice(0, 16).replace('T', ' ')), `<button type="button" class="b g" data-al="undo" data-k="${esc(a.key)}">Restore</button>`]), 'stack'); }
 };
 
 boot();

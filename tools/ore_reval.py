@@ -18,8 +18,11 @@ CC = {  # ORE names for the desk's overnight markets
     'USD': dict(idx='USD-SOFR', cal='US-GOV', fix='SOFR'),
     'EUR': dict(idx='EUR-ESTER', cal='TARGET', fix='ESTR'),
     'GBP': dict(idx='GBP-SONIA', cal='UK', fix='SONIA'),
+    'INR': dict(idx='INR-MIBOR', cal='IN', fix='MIBOR', custom=True),
 }
-DC = {'ACT/360': 'A360', 'ACT/365F': 'A365F', 'ACT/365': 'A365F', '30/360': '30/360', 'ACT/ACT': 'ActActISDA'}
+TERM = {'E1M': 'EUR-EURIBOR-1M', 'E3M': 'EUR-EURIBOR-3M', 'E6M': 'EUR-EURIBOR-6M'}  # desk term indices ORE knows by name
+FREQ = {12: 'Annual', 6: 'Semiannual', 3: 'Quarterly', 1: 'Monthly'}
+DC = {'ACT/360': 'A360', 'ACT/365F': 'A365F', 'ACT/365': 'A365F', '30/360': '30/360', 'ACT/ACT': 'ActActISDA', 'ACT/ACT ICMA': 'ActActISMA'}
 SCEN = [('base', None), ('up1', lambda y: 1.0), ('par+100', lambda y: 100.0), ('par-100', lambda y: -100.0),
         ('steepener', lambda y: -25.0 + 50.0 * min(max((y - 2.0) / 28.0, 0.0), 1.0)),
         ('flattener', lambda y: 25.0 - 50.0 * min(max((y - 2.0) / 28.0, 0.0), 1.0))]
@@ -49,13 +52,35 @@ def conventions(b):
         if c not in CC:
             continue
         k = CC[c]
+        if k.get('custom'):
+            x.append(f'<OvernightIndex><Id>{k["idx"]}</Id><FixingCalendar>{k["cal"]}</FixingCalendar><DayCounter>{DC.get(m["dc"], "A365F")}</DayCounter><SettlementDays>0</SettlementDays></OvernightIndex>')
         x += [f'<Deposit><Id>{c}-ON</Id><IndexBased>true</IndexBased><Index>{k["idx"]}</Index></Deposit>',
               f'<OIS><Id>{c}-OIS</Id><SpotLag>{m["sl"]}</SpotLag><Index>{k["idx"]}</Index><FixedDayCounter>{DC.get(m["dc"], "A360")}</FixedDayCounter>'
-              f'<PaymentLag>{m["pl"]}</PaymentLag><EOM>false</EOM><FixedFrequency>Annual</FixedFrequency><FixedConvention>MF</FixedConvention>'
+              f'<PaymentLag>{m["pl"]}</PaymentLag><EOM>false</EOM><FixedFrequency>{FREQ.get(m.get("fm", 12), "Annual")}</FixedFrequency><FixedConvention>MF</FixedConvention>'
               f'<FixedPaymentConvention>MF</FixedPaymentConvention><Rule>Backward</Rule><PaymentCalendar>{k["cal"]}</PaymentCalendar></OIS>',
               f'<SwapIndex><Id>{c}-CMS-1Y</Id><Conventions>{c}-OIS</Conventions></SwapIndex>',
               f'<SwapIndex><Id>{c}-CMS-30Y</Id><Conventions>{c}-OIS</Conventions></SwapIndex>']
+        for key, tc in terms(m):
+            ix = TERM[key]
+            # index-based deposits name the index family; ORE appends the deposit term (EUR-EURIBOR + 6M)
+            x += [f'<Deposit><Id>{c}-{key}-DEP</Id><IndexBased>true</IndexBased><Index>{ix.rsplit("-", 1)[0]}</Index></Deposit>', f'<FRA><Id>{c}-{key}-FRA</Id><Index>{ix}</Index></FRA>',
+                  f'<Swap><Id>{c}-{key}-SWAP</Id><FixedCalendar>{k["cal"]}</FixedCalendar><FixedFrequency>{FREQ.get(tc["fm"], "Annual")}</FixedFrequency>'
+                  f'<FixedConvention>MF</FixedConvention><FixedDayCounter>{DC.get(tc["fdc"], "30/360")}</FixedDayCounter><Index>{ix}</Index></Swap>']
     return '\n'.join(x + ['</Conventions>'])
+
+
+def terms(m):
+    return [(key, tc) for key, tc in (m.get('terms') or {}).items() if key in TERM]
+
+
+def tq(c, tc, q):  # ORE quote name for a term-curve quote
+    ty, ten = q[0], str(q[1]).upper()
+    if ty == 'depo':
+        return f'MM/RATE/{c}/{tc["sl"]}D/{ten}'
+    if ty == 'fra':
+        a, z = (int(v) for v in ten.split('X'))
+        return f'FRA/RATE/{c}/{a}M/{z - a}M'
+    return f'IR_SWAP/RATE/{c}/{tc["sl"]}D/{tc["im"]}M/{ten}'
 
 
 def curveconfig(b, vols):
@@ -73,6 +98,17 @@ def curveconfig(b, vols):
         x.append(f'<YieldCurve><CurveId>{c}-OIS</CurveId><CurveDescription>{c} overnight curve from the desk par quotes</CurveDescription><Currency>{c}</Currency>'
                  f'<DiscountCurve>{c}-OIS</DiscountCurve><Segments>{seg}</Segments><InterpolationVariable>Discount</InterpolationVariable>'
                  f'<InterpolationMethod>LogLinear</InterpolationMethod><YieldCurveDayCounter>A365</YieldCurveDayCounter><Tolerance>0.000000000001</Tolerance><Extrapolation>true</Extrapolation></YieldCurve>')
+        for key, tc in terms(m):
+            seg = ''.join(f'<Simple><Type>{ty}</Type><Quotes>' + ''.join(f'<Quote>{tq(c, tc, q)}</Quote>' for q in tc['q'] if q[0] == qt) + f'</Quotes><Conventions>{c}-{key}-{cv}</Conventions></Simple>'
+                          for qt, ty, cv in (('depo', 'Deposit', 'DEP'), ('fra', 'FRA', 'FRA'), ('irs', 'Swap', 'SWAP')) if any(q[0] == qt for q in tc['q']))
+            x.append(f'<YieldCurve><CurveId>{c}-{key}</CurveId><CurveDescription>{TERM[key]} projection curve from the desk quotes</CurveDescription><Currency>{c}</Currency>'
+                     f'<DiscountCurve>{c}-OIS</DiscountCurve><Segments>{seg}</Segments><InterpolationVariable>Discount</InterpolationVariable>'
+                     f'<InterpolationMethod>LogLinear</InterpolationMethod><YieldCurveDayCounter>A365</YieldCurveDayCounter><Tolerance>0.000000000001</Tolerance><Extrapolation>true</Extrapolation></YieldCurve>')
+        if m.get('govt'):
+            q = ''.join(f'<Quote>DISCOUNT/RATE/{c}/{c}-GOVT/{d8(d)}</Quote>' for d, _ in m['govt']['d0'])
+            x.append(f'<YieldCurve><CurveId>{c}-GOVT</CurveId><CurveDescription>desk government curve as discount factors</CurveDescription><Currency>{c}</Currency>'
+                     f'<DiscountCurve>{c}-GOVT</DiscountCurve><Segments><Direct><Type>Discount</Type><Quotes>{q}</Quotes></Direct></Segments><InterpolationVariable>Discount</InterpolationVariable>'
+                     f'<InterpolationMethod>LogLinear</InterpolationMethod><YieldCurveDayCounter>A365</YieldCurveDayCounter><Extrapolation>true</Extrapolation></YieldCurve>')
     x.append('</YieldCurves>')
     if vols:
         x.append('<SwaptionVolatilities>')
@@ -92,11 +128,18 @@ def todaysmarket(b, vols):
     x += [f'<DiscountingCurve currency="{c}">Yield/{c}/{c}-OIS</DiscountingCurve>' for c in cs]
     x += ['</DiscountingCurves>', '<IndexForwardingCurves id="default">']
     x += [f'<Index name="{CC[c]["idx"]}">Yield/{c}/{c}-OIS</Index>' for c in cs]
-    x += ['</IndexForwardingCurves>', '<FxSpots id="default">']
+    x += [f'<Index name="{TERM[key]}">Yield/{c}/{c}-{key}</Index>' for c in cs for key, _ in terms(b['mk'][c])]
+    x += ['</IndexForwardingCurves>']
+    gv = [c for c in cs if b['mk'][c].get('govt')]
+    if gv:
+        x += ['<YieldCurves id="default">'] + [f'<YieldCurve name="{c}-GOVT">Yield/{c}/{c}-GOVT</YieldCurve>' for c in gv] + ['</YieldCurves>']
+    x += ['<FxSpots id="default">']
     x += [f'<FxSpot pair="{c}USD">FX/{c}/USD</FxSpot>' for c in cs if c != 'USD']
     x.append('</FxSpots>')
     if vols:
-        x += ['<SwaptionVolatilities id="default">'] + [f'<SwaptionVolatility currency="{c}">SwaptionVolatility/{c}/{c}_SW_N</SwaptionVolatility>' for c in vols] + ['</SwaptionVolatilities>']
+        x += ['<SwapIndexCurves id="default">'] + [f'<SwapIndex name="{c}-CMS-{t}"><Discounting>{CC[c]["idx"]}</Discounting></SwapIndex>' for c in vols for t in ('1Y', '30Y')] + ['</SwapIndexCurves>']
+        # keyed by currency and by overnight index: ORE looks swaption vols and swap index bases up under the trade's float index
+        x += ['<SwaptionVolatilities id="default">'] + [f'<SwaptionVolatility key="{k}">SwaptionVolatility/{c}/{c}_SW_N</SwaptionVolatility>' for c in vols for k in (c, CC[c]['idx'])] + ['</SwaptionVolatilities>']
     return '\n'.join(x + ['</TodaysMarket>'])
 
 
@@ -104,12 +147,14 @@ PRICING = '''<?xml version="1.0"?>
 <PricingEngines>
 <Product type="Swap"><Model>DiscountedCashflows</Model><ModelParameters/><Engine>DiscountingSwapEngine</Engine><EngineParameters/></Product>
 <Product type="EuropeanSwaption"><Model>BlackBachelier</Model><ModelParameters/><Engine>BlackBachelierSwaptionEngine</Engine><EngineParameters/></Product>
+<Product type="BermudanSwaption"><Model>LGM</Model><ModelParameters><Parameter name="Calibration">Bootstrap</Parameter><Parameter name="CalibrationStrategy">CoterminalATM</Parameter><Parameter name="Reversion">0.03</Parameter><Parameter name="ReversionType">HullWhite</Parameter><Parameter name="Volatility">0.01</Parameter><Parameter name="VolatilityType">Hagan</Parameter><Parameter name="Tolerance">0.0001</Parameter></ModelParameters><Engine>Grid</Engine><EngineParameters><Parameter name="sy">3.0</Parameter><Parameter name="ny">10</Parameter><Parameter name="sx">3.0</Parameter><Parameter name="nx">10</Parameter></EngineParameters></Product>
+<Product type="Bond"><Model>DiscountedCashflows</Model><ModelParameters/><Engine>DiscountingRiskyBondEngine</Engine><EngineParameters><Parameter name="TimestepPeriod">3M</Parameter></EngineParameters></Product>
 </PricingEngines>'''
 
 
-def leg(kind, payer, c, n, s, e, b, rate=None, spread=0.0):
+def leg(kind, payer, c, n, s, e, b, rate=None, spread=0.0, tenor=None):
     m, k = b['mk'][c], CC[c]
-    sched = (f'<ScheduleData><Rules><StartDate>{d8(s)}</StartDate><EndDate>{d8(e)}</EndDate><Tenor>1Y</Tenor><Calendar>{k["cal"]}</Calendar>'
+    sched = (f'<ScheduleData><Rules><StartDate>{d8(s)}</StartDate><EndDate>{d8(e)}</EndDate><Tenor>{tenor or str(m.get("fm", 12)) + "M"}</Tenor><Calendar>{k["cal"]}</Calendar>'
              f'<Convention>MF</Convention><TermConvention>MF</TermConvention><Rule>Backward</Rule></Rules></ScheduleData>')
     head = (f'<LegData><LegType>{kind}</LegType><Payer>{str(payer).lower()}</Payer><Currency>{c}</Currency><Notionals><Notional>{n:.2f}</Notional></Notionals>'
             f'<DayCounter>{DC.get(m["dc"], "A360")}</DayCounter><PaymentConvention>MF</PaymentConvention><PaymentLag>{m["pl"]}</PaymentLag>{sched}')
@@ -119,6 +164,19 @@ def leg(kind, payer, c, n, s, e, b, rate=None, spread=0.0):
                    f'<FixingDays>0</FixingDays></FloatingLegData></LegData>')
 
 
+def tleg(kind, payer, t, b, rate=None, spread=0.0):  # leg of a term-rate (EURIBOR) swap
+    c, tc = t['c'], b['mk'][t['c']]['terms'][t['ix']]
+    cal = CC[c]['cal']
+    ten, dcv = (f'{tc["fm"]}M', DC.get(tc['fdc'], '30/360')) if kind == 'Fixed' else (f'{tc["im"]}M', DC.get(tc['idc'], 'A360'))
+    head = (f'<LegData><LegType>{kind}</LegType><Payer>{str(payer).lower()}</Payer><Currency>{c}</Currency><Notionals><Notional>{t["n"]:.2f}</Notional></Notionals>'
+            f'<DayCounter>{dcv}</DayCounter><PaymentConvention>MF</PaymentConvention><ScheduleData><Rules><StartDate>{d8(t["s"])}</StartDate><EndDate>{d8(t["e"])}</EndDate>'
+            f'<Tenor>{ten}</Tenor><Calendar>{cal}</Calendar><Convention>MF</Convention><TermConvention>MF</TermConvention><Rule>Backward</Rule></Rules></ScheduleData>')
+    if kind == 'Fixed':
+        return head + f'<FixedLegData><Rates><Rate>{rate:.10f}</Rate></Rates></FixedLegData></LegData>'
+    return head + (f'<FloatingLegData><Index>{TERM[t["ix"]]}</Index><Spreads><Spread>{spread:.10f}</Spread></Spreads><IsInArrears>false</IsInArrears>'
+                   f'<FixingDays>{tc["sl"]}</FixingDays></FloatingLegData></LegData>')
+
+
 def portfolio(b, skip):
     x = ['<?xml version="1.0"?>', '<Portfolio>']
     env = '<Envelope><CounterParty>CPTY</CounterParty><NettingSetId>CPTY</NettingSetId><AdditionalFields/></Envelope>'
@@ -126,10 +184,34 @@ def portfolio(b, skip):
         c = t['c']
         if c not in CC or t['id'] in skip:
             continue
-        if t['ty'] == 'swap':
+        if t['ty'] == 'swap' and t.get('ix'):
+            fx = tleg('Fixed', t['pf'], t, b, rate=t['k'] / 100)
+            fl = tleg('Floating', not t['pf'], t, b, spread=t.get('sp', 0) / 1e4)
+            x.append(f'<Trade id="{t["id"]}"><TradeType>Swap</TradeType>{env}<SwapData>{fx}{fl}</SwapData></Trade>')
+        elif t['ty'] == 'bond':
+            cal = CC[c]['cal']
+            lg = (f'<LegData><LegType>Fixed</LegType><Payer>{str(t["n"] < 0).lower()}</Payer><Currency>{c}</Currency><Notionals><Notional>{abs(t["n"]):.2f}</Notional></Notionals>'
+                  f'<DayCounter>{DC.get(t["dc"], "ActActISMA")}</DayCounter><PaymentConvention>F</PaymentConvention><ScheduleData><Rules><StartDate>{d8(t["s"])}</StartDate>'
+                  f'<EndDate>{d8(t["e"])}</EndDate><Tenor>{t["m"]}M</Tenor><Calendar>{cal}</Calendar><Convention>Unadjusted</Convention><TermConvention>Unadjusted</TermConvention>'
+                  f'<Rule>Backward</Rule></Rules></ScheduleData><FixedLegData><Rates><Rate>{t["cpn"] / 100:.10f}</Rate></Rates></FixedLegData></LegData>')
+            x.append(f'<Trade id="{t["id"]}"><TradeType>Bond</TradeType>{env}<BondData><IssuerId>{c}-GOVT</IssuerId><CreditCurveId/><SecurityId>{t["id"]}</SecurityId>'
+                     f'<ReferenceCurveId>{c}-GOVT</ReferenceCurveId><SettlementDays>{t["sd"]}</SettlementDays><Calendar>{cal}</Calendar><IssueDate>{d8(t["s"])}</IssueDate>{lg}</BondData></Trade>')
+        elif t['ty'] == 'swap':
             fx = leg('Fixed', t['pf'], c, t['n'], t['s'], t['e'], b, rate=t['k'] / 100)
             fl = leg('Floating', not t['pf'], c, t['n'], t['s'], t['e'], b, spread=t.get('sp', 0) / 1e4)
             x.append(f'<Trade id="{t["id"]}"><TradeType>Swap</TradeType>{env}<SwapData>{fx}{fl}</SwapData></Trade>')
+        elif t['ty'] == 'fut':
+            p = t['e'] and t['s']
+            m = max(1, round((dt.date.fromisoformat(t['e']) - dt.date.fromisoformat(t['s'])).days / 30.4))
+            fx = leg('Fixed', t['pf'], c, t['n'], t['s'], t['e'], b, rate=t['k'] / 100, tenor=f'{m}M')
+            fl = leg('Floating', not t['pf'], c, t['n'], t['s'], t['e'], b, tenor=f'{m}M')
+            x.append(f'<Trade id="{t["id"]}"><TradeType>Swap</TradeType>{env}<SwapData>{fx}{fl}</SwapData></Trade>')
+        elif t['ty'] == 'bermudan':
+            fx = leg('Fixed', t['pf'], c, t['n'], t['s'], t['e'], b, rate=t['k'] / 100)
+            fl = leg('Floating', not t['pf'], c, t['n'], t['s'], t['e'], b)
+            od = (f'<OptionData><LongShort>{"Long" if t["lg"] else "Short"}</LongShort><OptionType>Call</OptionType><Style>Bermudan</Style>'
+                  f'<Settlement>Physical</Settlement><PayOffAtExpiry>false</PayOffAtExpiry><ExerciseDates>{"".join(f"<ExerciseDate>{d8(d)}</ExerciseDate>" for d in t["xs"])}</ExerciseDates></OptionData>')
+            x.append(f'<Trade id="{t["id"]}"><TradeType>Swaption</TradeType>{env}<SwaptionData>{od}{fx}{fl}</SwaptionData></Trade>')
         elif t['ty'] == 'swaption':
             fx = leg('Fixed', t['pf'], c, t['n'], t['s'], t['e'], b, rate=t['k'] / 100)
             fl = leg('Floating', not t['pf'], c, t['n'], t['s'], t['e'], b)
@@ -139,11 +221,17 @@ def portfolio(b, skip):
     return '\n'.join(x + ['</Portfolio>'])
 
 
-def market_lines(b, shift, vols):
+def market_lines(b, shift, vols, dv01=False):
     a, out = d8(b['asOf']), []
     for c, m in b['mk'].items():
         if c not in CC:
             continue
+        for key, tc in terms(m):
+            for q in tc['q']:
+                out.append(f'{a} {tq(c, tc, q)} {(q[2] + (0.01 if dv01 else 0.0)) / 100:.10f}')
+        if m.get('govt'):
+            for d, df in m['govt']['d1' if dv01 else 'd0']:
+                out.append(f'{a} DISCOUNT/RATE/{c}/{c}-GOVT/{d8(d)} {df:.12f}')
         sl = f'{m["sl"]}D'
         for ty, ten, r in m['q']:
             bump = shift(years(ten)) if shift else 0.0
@@ -168,6 +256,10 @@ def fixing_lines(b):
         for d, r in b.get('fix', {}).get(k['fix'], []):
             if d < b['asOf']:
                 out.append(f'{d8(d)} {k["idx"]} {r / 100:.10f}')
+    for ix in set(TERM.values()):
+        for d, r in b.get('fix', {}).get(ix, []):
+            if d < b['asOf']:
+                out.append(f'{d8(d)} {ix} {r / 100:.10f}')
     return '\n'.join(out) + '\n'
 
 
@@ -184,14 +276,14 @@ def ore_xml(b, inp, outp):
 <Analytics><Analytic type="npv"><Parameter name="active">Y</Parameter><Parameter name="baseCurrency">USD</Parameter><Parameter name="outputFileName">npv.csv</Parameter></Analytic></Analytics></ORE>'''
 
 
-def run_once(b, shift, vols, skip, work):
+def run_once(b, shift, vols, skip, work, dv01=False):
     import ORE
     inp, outp = os.path.join(work, 'in'), os.path.join(work, 'out')
     shutil.rmtree(outp, ignore_errors=True)
     os.makedirs(inp, exist_ok=True)
     os.makedirs(outp, exist_ok=True)
     files = {'conventions.xml': conventions(b), 'curveconfig.xml': curveconfig(b, vols), 'todaysmarket.xml': todaysmarket(b, vols),
-             'pricingengine.xml': PRICING, 'portfolio.xml': portfolio(b, skip), 'market.txt': market_lines(b, shift, vols), 'fixings.txt': fixing_lines(b)}
+             'pricingengine.xml': PRICING, 'portfolio.xml': portfolio(b, skip), 'market.txt': market_lines(b, shift, vols, dv01), 'fixings.txt': fixing_lines(b)}
     for k, v in files.items():
         with open(os.path.join(inp, k), 'w') as f:
             f.write(v)
@@ -231,7 +323,7 @@ def main():
         print(json.dumps({'v': 1, 'kind': 'orv', 'ok': False, 'err': ['ORE is not installed: pip install open-source-risk-engine']}))
         sys.exit(1)
     nc = [list(x) for x in b.get('nc', [])]
-    vols = sorted({t['c'] for t in b['tr'] if t['ty'] == 'swaption' and t['c'] in CC and b['mk'][t['c']].get('vol')})
+    vols = sorted({t['c'] for t in b['tr'] if t['ty'] in ('swaption', 'bermudan') and t['c'] in CC and b['mk'][t['c']].get('vol')})
     skip = set()
     for t in b['tr']:
         if t['c'] not in CC:
@@ -241,7 +333,7 @@ def main():
     runs, err = {}, []
     try:
         for name, sh in SCEN:
-            r, e = run_once(b, sh, vols, skip, work)
+            r, e = run_once(b, sh, vols, skip, work, dv01=name == 'up1')
             runs[name] = r
             if name == 'base':
                 err += e
@@ -262,8 +354,9 @@ def main():
     tot = sum(x[1] for x in base.values())
     for name, _ in SCEN[2:]:
         r = runs.get(name, {})
-        if r:
-            stress.append([name, round(sum(x[1] for x in r.values()) - tot, 2)])
+        ids = [i for i in base if i in r]  # only trades ORE priced in both runs, so the desk can compare like with like
+        if ids:
+            stress.append([name, round(sum(r[i][1] - base[i][1] for i in ids), 2), ids])
     out = {'v': 1, 'kind': 'orv', 'ok': True, 'asOf': b['asOf'], 'borAt': b.get('at'), 'at': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
            'engine': ver, 'base': 'USD', 'trades': trades, 'nc': nc, 'stress': stress, 'totalUSD': round(tot, 2), 'err': err}
     out['ck'] = sum(round(x[1] * 100) for x in trades) + len(trades) + len(nc)

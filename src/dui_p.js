@@ -43,8 +43,10 @@ function ptCostOf(t, ev = denv()) { const C = costCfg(); let amt = 0, how = '';
   catch (e) { how = 'could not price the cost'; }
   return { amt, usd: amt / usdOfC(t.ccy), how, date: D.val }; }
 function bookTrades(trs, o = {}, done) { ptGate(trs, () => { const ev = denv();
-    trs.forEach(t => { if (!t.id) t.id = 'T' + (D.nextId++); const c = o.embedded ? { amt: o.embedded.amt, usd: o.embedded.amt / usdOfC(t.ccy), how: 'already in the dealer price', date: D.val, embedded: true } : ptCostOf(t, ev);
-      t.cost = c; D.costLog = [...(D.costLog || []), { date: D.val, ts: jNow(), id: t.id, label: t.label || t.type, ccy: t.ccy, amt: c.amt, usd: c.usd, how: c.how, embedded: !!c.embedded }].slice(-500); D.book.push(t); });
+    trs.forEach(t => { if (!t.id) t.id = 'T' + (D.nextId++); const c = o.embedded ? { amt: o.embedded.amt, usd: o.embedded.amt / usdOfC(t.ccy), how: o.embedded.how || 'already in the dealer price', date: D.val, embedded: true }
+        : o.cost ? { amt: o.cost.amt, usd: o.cost.amt / usdOfC(t.ccy), how: o.cost.how || 'execution cost', date: D.val } : ptCostOf(t, ev);
+      t.cost = c; D.costLog = [...(D.costLog || []), { date: D.val, ts: jNow(), id: t.id, label: t.label || t.type, ccy: t.ccy, amt: c.amt, usd: c.usd, how: c.how, embedded: !!c.embedded }].slice(-500);
+      try { t.bookPv = { usd: R.price(t, ev).pv / usdOfC(t.ccy), date: D.val, ts: jNow() }; } catch (e) { /* not priceable: it enters fund P&L at its first close mark */ } D.book.push(t); });
     changed(o.quiet ? 'quiet' : undefined); if (done) done(trs); }); }
 function finPerDay() { const C = costCfg(), ev = denv(), rows = [], fixK = { USD: 'TGCR', EUR: 'ESTR', GBP: 'SONIA' };
   const repoOf = c => { const f = ofLast(fixK[c]) || (c === 'USD' ? ofLast('SOFR') : null); return f ? f.v : (D.markets[c] ? (D.markets[c].curves.find(x => x.role === 'ois') || { quotes: [{ rate: 4 }] }).quotes[0].rate : 4); };
@@ -53,8 +55,11 @@ function finPerDay() { const C = costCfg(), ev = denv(), rows = [], fixK = { USD
       else if (t.type === 'fut' && +t.qty) rows.push({ id: t.id, what: `initial margin ${short(Math.abs(+t.qty) * C.futIM, 'USD')} funded at +${C.imFundBp} bp`, usd: -Math.abs(+t.qty) * C.futIM * C.imFundBp / 1e4 / 360 }); } catch (e) { /* skip */ } });
   if (typeof SIMMR !== 'undefined' && SIMMR && isFinite(SIMMR.total)) rows.push({ id: 'SIMM', what: `initial margin on derivatives (SIMM ${short(SIMMR.total, 'USD')}) funded at +${C.imFundBp} bp`, usd: -SIMMR.total * C.imFundBp / 1e4 / 360 });
   return { rows, total: rows.reduce((a, r) => a + r.usd, 0) }; }
-{ const r0 = M.ws.rows; M.ws.rows = function () { const rs = r0.call(this), le = jLastEod(), prev = le ? D.eod[le].pvBy || {} : {};
-    rs.forEach(r => { const c = r.t.cost; if (r.day !== null && prev[r.id] === undefined && c && !c.embedded && isFinite(c.usd)) r.day += c.usd; }); return rs; }; }
+{ const r0 = M.ws.rows; M.ws.rows = function () { const rs = r0.call(this), le = jLastEod(), L = le ? D.eod[le] : null, prev = L ? L.pvBy || {} : {};
+    rs.forEach(r => { const c = r.t.cost, b = r.t.bookPv; if (r.day === null || !L || prev[r.id] !== undefined) return;
+      // a trade new since the close made (value now − value at booking) plus its cost; trades from before booking values were kept count in full
+      if (b && isFinite(b.usd) && (b.date > le || (b.date === le && (b.ts || '') > (L.lockedAt || '')))) r.day = r.pv - b.usd + (c && isFinite(c.usd) ? c.usd : 0);
+      else if (c && !c.embedded && isFinite(c.usd)) r.day += c.usd; }); return rs; }; }
 { const l0 = M.eod.lock; M.eod.lock = function () { const had = !!(D.eod && D.eod[D.val]); l0.call(this); const rec = D.eod && D.eod[D.val]; if (had || !rec) return;
     const ds = Object.keys(D.eod).filter(d => d < D.val).sort(), prev = ds[ds.length - 1], days = prev ? Math.max(1, E.parseDate(D.val) - E.parseDate(prev)) : 1;
     rec.costs = (D.costLog || []).filter(x => !x.embedded && (!prev || x.date > prev) && x.date <= D.val).reduce((a, x) => a + x.usd, 0); rec.fin = finPerDay().total * days; rec.finDays = days; dsave(); }; }
