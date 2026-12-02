@@ -13,8 +13,14 @@ ONE-TIME SETUP (about 10 minutes)
       irm https://claude.ai/install.ps1 | iex
    then type  claude  and log in with your Claude account (choose your Claude subscription, not a
    Console/API account). Type /exit when you are in. Installing Git for Windows is optional.
-4. ORE (optional, for the independent revaluation): in PowerShell run
-      py -m pip install open-source-risk-engine
+4. ORE (optional, for the independent revaluation). ORE's Windows packages are x64 only.
+   - On an x64 laptop: in PowerShell run   py -m pip install open-source-risk-engine
+   - On an ARM laptop (py -c "import platform; print(platform.machine())" prints ARM64):
+     a. From python.org/downloads/windows, download "Windows installer (64-bit)" for Python 3.13.
+     b. Run it, untick "Add python.exe to PATH" (so your normal Python stays the default), click Install Now.
+     c. In PowerShell run:
+        & "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe" -m pip install open-source-risk-engine
+     The server finds that Python by itself and uses it only for ORE.
 5. Check everything: in this folder run   py rdserver.py check
 
 EVERY DAY

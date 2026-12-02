@@ -162,13 +162,45 @@ def py(script, *args, timeout=1500):
 
 
 # ---------------- ORE ----------------
+ORE_PY = {'exe': None}
+
+
+def ore_python():
+    """A Python that can import ORE. ORE's Windows packages are x64 only, so on an ARM laptop the server
+    (native ARM64 Python) runs ORE through a separate x64 Python, found here or named in private/ore_python.txt."""
+    if ORE_PY['exe'] and Path(ORE_PY['exe']).exists():
+        return ORE_PY['exe']
+    cands = []
+    f = PRIV / 'ore_python.txt'
+    if f.exists() and f.read_text(encoding='utf-8').strip():
+        cands.append(f.read_text(encoding='utf-8').strip())
+    cands.append(sys.executable)
+    base = Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs' / 'Python'
+    if base.is_dir():
+        cands += [str(d / 'python.exe') for d in sorted(base.glob('Python3*'), reverse=True) if not d.name.lower().endswith(('-arm64', '-32')) and (d / 'python.exe').exists()]
+    for exe in cands:
+        try:
+            if Path(exe).exists() and subprocess.run([exe, '-c', 'import ORE'], capture_output=True, timeout=120, **NOWIN).returncode == 0:
+                ORE_PY['exe'] = exe
+                return exe
+        except Exception:
+            pass
+    return None
+
+
 def run_ore():
     b = db_get('bor/latest')
     if not b['exists']:
         raise RuntimeError('no book file yet: lock the day, or press Send on the Independent revaluation page')
+    exe = ore_python()
+    if not exe:
+        raise RuntimeError('ORE is not installed for any Python on this laptop (see README: on an ARM laptop it needs the x64 Python 3.13)')
     f = WORK / 'bor.json'
     f.write_text(json.dumps(b['data']), encoding='utf-8')
-    o = json.loads(py('ore_reval.py', str(f), timeout=900))
+    r = subprocess.run([exe, str(SITE / 'tools' / 'ore_reval.py'), str(f)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900, **NOWIN)
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout)[-400:])
+    o = json.loads(r.stdout)
     stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M')
     db_set(f'orv/r{stamp}', o)
     log(f"ORE priced {len(o.get('trades', []))} trades, {len(o.get('nc', []))} not covered")
@@ -384,11 +416,8 @@ def check():
     print('Claude Code:', exe or 'NOT FOUND (PowerShell: irm https://claude.ai/install.ps1 | iex, then run claude once to log in)')
     if os.environ.get('ANTHROPIC_API_KEY'):
         print('Note: ANTHROPIC_API_KEY is set on this laptop; the server ignores it so Claude Code uses your plan.')
-    try:
-        import ORE  # noqa: F401
-        print('ORE: installed')
-    except ImportError:
-        print('ORE: not installed (optional): python -m pip install open-source-risk-engine')
+    exe = ore_python()
+    print('ORE:', f'ready (runs with {exe})' if exe else 'not installed (optional). Its Windows packages are x64 only: on an ARM laptop install the x64 Python 3.13 from python.org, then run its pip: see README.')
     print('Site files:', 'present' if (SITE / 'index.html').exists() else 'missing: run python rdserver.py update')
 
 
