@@ -26,6 +26,9 @@ function xPack() {
     Object.values(by).forEach(x => { x.pvUSD = Math.round(x.pvUSD); x.dv01USD = Math.round(x.dv01USD); });
     P.book = { trades: liveBook().length, byCcy: by, dv01Means: 'USD change if every curve rises 1 bp; negative = long duration' }; } catch (e) { P.notes.push('book value unavailable'); P.book = {}; }
   try { if (RISK) P.book.limits = xLimits().map(r => ({ limit: r.k, used: Math.round(r.v), max: r.lim, breach: !!r.breach })); else P.notes.push('risk not run today: limits unknown'); if (VARR) P.book.var99USD = Math.round(VARR.var99); } catch (e) { /* none */ }
+  try { if (typeof rsNote === 'function') { const n = rsNote(); P.research = { noteHeadline: n ? xCut(String(n.headline || ''), 200) : null,
+      views: Object.values(D.rs.views).filter(v => v.status === 'open').slice(0, 12).map(v => ({ id: v.id, title: v.title, measure: rsMeasTxt(v.measure), dir: v.dir, entry: v.entry, now: v.now, target: v.target, stop: v.stop, horizonDays: v.horizonDays, conviction: v.conviction })),
+      hooks: rsLibAll().filter(x => (x.hooks || []).length).slice(0, 12).map(x => ({ lib: x.id, title: xCut(String(x.title || ''), 120), source: x.source, hooks: x.hooks.slice(0, 2) })) }; } } catch (e) { P.notes.push('research unavailable'); }
   try { const ev2 = ev; P.paperIdeas = (D.ideas || []).filter(i => !i.closed).slice(-10).map(i => { let m = null; try { m = R.ideaMark(ev2, i); } catch (e) { m = null; } return { name: xCut(i.name, 60), ccy: i.ccy, kind: i.kind, dir: i.dir, tenors: i.tenors, entryBp: x2(i.entryLevel, 2), nowBp: m ? x2(m.level, 2) : null, pnl: m ? Math.round(m.pnl) : null, src: i.src || 'you' }; });
     const cl = (D.ideas || []).filter(i => i.src === 'claude' && i.closed); P.claudeTrackRecord = { closed: cl.length, wins: cl.filter(i => i.closed.pnl > 0).length }; } catch (e) { /* none */ }
   try { const L = FEED.latest; if (L) { const d0 = D.val;
@@ -121,17 +124,17 @@ function xClean(o) { if (!o || !Array.isArray(o.ideas)) return null;
   return { asOf: xCut(o.asOf, 10), marketRead: xCut(o.marketRead, 600), ideas, watch: (Array.isArray(o.watch) ? o.watch : []).slice(0, 4).map(w => xCut(w, 140)), dataGaps: (Array.isArray(o.dataGaps) ? o.dataGaps : []).slice(0, 5).map(w => xCut(w, 140)), at: o.at, src: o.src, packAt: o.packAt, tier: o.tier }; }
 function xParse(text) { const s = String(text || ''), a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) return null; try { return xClean(JSON.parse(s.slice(a, b + 1))); } catch (e) { return null; } }
 function xSavePack(P) { if (!IDX.db) return; try { IDX.db.doc('idpack/latest').set(P).then(() => { IDX.packAt = Date.now(); }, () => {}); } catch (e) { /* offline */ } }
-async function xGenerate() { if (IDX.busy) return; const s = IDX.sample;
+async function xGenerate(focus) { if (IDX.busy) return; const s = IDX.sample; focus = focus && typeof focus === 'object' && focus.title ? focus : null;
   if (!s) { IDX.status = 'Claude is available in the Claude version of Rates Desk, or from your laptop server at http://localhost:8787.'; xIdeasUi(); return; }
   IDX.busy = true; IDX.ab = new AbortController(); IDX.status = 'Collecting the desk data…'; xIdeasUi();
   let P; try { P = xPack(); } catch (e) { IDX.busy = false; IDX.status = 'Could not collect the data: ' + e.message; xIdeasUi(); return; }
   xSavePack(P); const deep = !!V('ix-deep');
   try { IDX.status = 'Claude is reading the data…'; xIdeasStatus();
     const local = !!s.local; if (local) IDX.status = 'Claude Code on your laptop is reading the data (about a minute)…', xIdeasStatus();
-    const r = await s(xPrompt(P, !local), { modelTier: deep ? 'complex' : 'default', ...(local ? {} : { tools: XTOOLS }), signal: IDX.ab.signal, onText: ({ text }) => { IDX.status = text && !/^Thinking/.test(text) ? `Claude is writing (${text.length} characters)…` : 'Claude is thinking and checking numbers with the desk tools…'; xIdeasStatus(); } });
+    const r = await s(xPrompt(P, !local) + (focus ? `\n\nFOCUS: build at least two of the ideas on this ${focus.kind === 'view' ? 'research view' : 'piece of research'}, say plainly if the desk's data argues against it, and name it in evidence:\n${JSON.stringify(focus)}` : ''), { modelTier: deep ? 'complex' : 'default', ...(local ? {} : { tools: XTOOLS }), signal: IDX.ab.signal, onText: ({ text }) => { IDX.status = text && !/^Thinking/.test(text) ? `Claude is writing (${text.length} characters)…` : 'Claude is thinking and checking numbers with the desk tools…'; xIdeasStatus(); } });
     const o = xParse(r && r.text); if (!o || !o.ideas.length) throw new Error('the reply was not in the expected format' + (r && r.truncated ? ' (it was cut off)' : ''));
-    o.at = new Date().toISOString(); o.src = 'live'; o.tier = deep ? 'deep' : 'standard'; o.packAt = P.at; D.cIdeas = o; dsave();
-    IDX.status = `${o.ideas.length} ideas from Claude at ${o.at.slice(11, 16)} UTC.`; }
+    o.at = new Date().toISOString(); o.src = 'live'; if (focus) o.focus = xCut(focus.title, 140); o.tier = deep ? 'deep' : 'standard'; o.packAt = P.at; D.cIdeas = o; dsave();
+    IDX.status = `${o.ideas.length} ideas from Claude at ${o.at.slice(11, 16)} UTC${focus ? `, built on “${xCut(focus.title, 90)}”` : ''}.`; }
   catch (e) { IDX.status = e && e.code === 'not_granted' ? 'Claude access was not granted for this page.' : e && e.code === 'rate_limited' ? 'Claude is busy: try again in a few minutes.' : e && (e.name === 'AbortError' || e.code === 'aborted') ? 'Stopped.' : 'No ideas this time: ' + ((e && e.message) || e); }
   IDX.busy = false; IDX.ab = null; xIdeasUi(); }
 

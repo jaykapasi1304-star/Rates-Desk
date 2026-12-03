@@ -2,8 +2,8 @@ RATES DESK ON YOUR LAPTOP
 =========================
 This folder turns your Windows laptop into the server for Rates Desk. Open http://localhost:8787 and
 everything works, including what used to need the Claude version: your private book and closes, Claude's
-trade ideas and the News page questions (through Claude Code on your Claude plan, no API key), the ORE
-independent revaluation, and the nightly digest, ideas and official data. Only this laptop can reach it.
+trade ideas and the Research section (through Claude Code on your Claude plan, no API key), the ORE
+independent revaluation, and the nightly digest, research, ideas and official data. Only this laptop can reach it.
 
 ONE-TIME SETUP (about 10 minutes)
 1. Put this folder somewhere permanent, for example Documents\RatesDesk.
@@ -34,14 +34,19 @@ EVERY DAY
 NIGHTLY JOBS (on the laptop, Monday to Saturday)
 At 02:37 IST, or as soon as the laptop wakes if it was asleep, the server:
 - downloads the latest Rates Desk page from GitHub,
-- refreshes the official data (FRED, NY Fed, ECB, auctions, Treasury prices),
+- refreshes the official data (FRED, NY Fed, ECB, auctions, Treasury prices, CFTC futures positioning),
 - runs ORE on the book you sent at your last end-of-day close,
-- asks Claude Code to write the market digest (with web search) and the morning trade ideas.
+- reads the public research feeds (Fed, New York Fed, ECB, Bank of England, RBI, BIS, NBER, arXiv,
+  ING THINK),
+- asks Claude Code to write the market digest, then the research (morning note, a dossier for each
+  currency you trade, new library entries and measurable views, with web search of public sources only),
+  then the morning trade ideas, which now use the research.
 Run it any time with:   py rdserver.py nightly
-The digest and ideas use your Claude plan's usage limits, like the cloud job did.
+The digest, research and ideas use your Claude plan's usage limits, like the cloud job did. On the
+Research pages, "Write it now", "Refresh this dossier" and "Ask" run Claude Code on demand.
 
 YOUR DATA
-Everything private (book, closes, ideas, ORE results, digest) is in the "private" folder on this laptop.
+Everything private (book, closes, ideas, ORE results, digest, research) is in the "private" folder on this laptop.
 It never goes to GitHub. Back it up by copying that folder. To bring your book over from the Claude
 version: there, open Markets > Feeds and files > "Download desk backup"; here, use "Choose a backup to restore".
 

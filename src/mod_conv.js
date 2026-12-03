@@ -68,16 +68,17 @@ const LAB = ['curves', 'short-rates', 'bonds', 'forward-models', 'fx', 'caps', '
 const TABS = [...DESK, ...LAB];
 const SECTIONS = [
   { id: 'dash', label: 'Dashboard', tabs: ['today', 'alerts'] },
-  { id: 'markets', label: 'Markets', tabs: ['desk', 'marks', 'vol', 'fixings', 'calendar', 'news', 'auctions', 'data'] },
+  { id: 'markets', label: 'Markets', tabs: ['desk', 'marks', 'vol', 'fixings', 'data'] },
+  { id: 'research', label: 'Research', tabs: ['rnote', 'rdos', 'rviews', 'rlib', 'rask', 'news', 'calendar', 'auctions'] },
   { id: 'pricing', label: 'Pricing', tabs: ['pricer', 'models'] },
   { id: 'trading', label: 'Trading', tabs: ['ws', 'orders', 'book', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'ideas', 'bt'] },
   { id: 'risk', label: 'Risk', tabs: ['risk', 'var', 'scen', 'limits', 'hedge', 'xva'] },
   { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh', 'costs', 'perf'] },
   { id: 'ops', label: 'Operations', tabs: ['verify', 'confirm', 'settle'] },
   { id: 'reports', label: 'Reports', tabs: ['eod', 'orv', 'report', 'inventory', 'audit', 'platform'] },
-  { id: 'uslive', label: 'US live', tabs: ['us', 'ustsy', 'usfund', 'usinfl', 'usdata'] },
+  { id: 'uslive', label: 'US live', tabs: ['us', 'ustsy', 'usfund', 'usinfl'] },
   { id: 'library', label: 'Library', tabs: ['bonds', 'caps', 'swaptions', 'short-rates', 'forward-models', 'credit', 'fx', '|Reference', 'curves', 'notes-vs-market', 'conventions'] }];
-const NAVT = { alerts: 'Alerts', orders: 'Orders and RFQs', perf: 'Fund performance', bt: 'Backtests', ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Auctions', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'Overview', ustsy: 'Treasury curve', usfund: 'Funding and policy', usinfl: 'Inflation and real yields', usdata: 'Data releases', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
+const NAVT = { rnote: 'Morning note', rdos: 'Dossiers', rviews: 'Views and track record', rlib: 'Library', rask: 'Ask research', alerts: 'Alerts', orders: 'Orders and RFQs', perf: 'Fund performance', bt: 'Backtests', ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Positioning and supply', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'US market', ustsy: 'Treasury curve', usfund: 'Funding and liquidity', usinfl: 'Inflation and real yields', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
 const PURPOSE = { bonds: 'Price a coupon bond from its yield, or the yield from its price, with its risk measures.', caps: 'Price a cap or floor caplet by caplet on the market\'s index, and read the implied volatility.',
   swaptions: 'Price a European payer or receiver swaption on the overnight or term index, with the annuity and implied volatility.', 'short-rates': 'Fit a mean-reverting short-rate model to rate history and simulate paths against the curve.',
   'forward-models': 'Simulate HJM, two-factor and BGM forward-rate models and check that they reprice today\'s curve.', credit: 'Compare the default probabilities priced in CDS with historical default rates.',
@@ -108,14 +109,15 @@ function clocks() { const el = $('clk'); if (!el) return; const d = new Date();
 function declutter() { document.querySelectorAll('main .panel p.lede').forEach(p => { if (p.dataset.clip || p.textContent.length < 170) return; p.dataset.clip = '1'; p.classList.add('clip');
   const b = document.createElement('button'); b.type = 'button'; b.className = 'more'; b.textContent = 'More'; b.setAttribute('aria-expanded', 'false');
   b.addEventListener('click', () => { const o = p.classList.toggle('open'); b.textContent = o ? 'Less' : 'More'; b.setAttribute('aria-expanded', String(o)); }); p.after(b); }); }
-function show(k) { if (!M[k]) k = 'today'; ACTIVE = k; LASTTAB[secOf(k).id] = k; renderHeader(); renderNav(k);
+const MOVED = { usdata: 'calendar' }; // pages folded into others keep their old links working
+function show(k) { k = MOVED[k] || k; if (!M[k] || !TABS.includes(k)) k = 'today'; ACTIVE = k; LASTTAB[secOf(k).id] = k; renderHeader(); renderNav(k);
   document.querySelectorAll('main .panel').forEach(p => p.classList.toggle('on', p.id === 'p-' + k));
   const a = document.querySelector(`#tabs a[data-tab="${k}"]`), w = $('tabs'); if (a && w) w.scrollLeft = Math.max(0, a.offsetLeft - w.clientWidth / 2 + a.offsetWidth / 2);
   if (dirty.has(k)) runMod(k); declutter(); }
 function go(k) { const top = ACTIVE !== k; show(k); try { history.replaceState(null, '', '#' + k); } catch (x) { /* ignore */ } if (top) try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function setMarket(id) { S.mk = id in S.mkts ? id : 'US'; save(); renderHeader(); TABS.forEach(k => { try { M[k].onMarket && M[k].onMarket(); } catch (e) { console.error(e); } }); markAll(); runMod(ACTIVE); }
 function boot() {
-  ACTIVE = M[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
+  { const h = MOVED[location.hash.slice(1)] || location.hash.slice(1); ACTIVE = M[h] && TABS.includes(h) ? h : 'today'; }
   $('main').innerHTML = TABS.map(k => `<section class="panel band" id="p-${k}"><div class="wrap"><div id="p-${k}-err"></div>${PURPOSE[k] ? `<p class="purpose"><b>${esc(navTitle(k))}.</b> ${esc(PURPOSE[k])}</p>` : ''}${M[k].html()}</div></section>`).join('');
   TABS.forEach(k => { try { M[k].init(); } catch (e) { console.error(k, e); } });
   TABS.forEach(k => { try { M[k].onMarket && M[k].onMarket(); } catch (e) { console.error(k, e); } });

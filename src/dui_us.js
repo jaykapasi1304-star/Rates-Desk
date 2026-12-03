@@ -111,9 +111,9 @@ M.ustsy = {
 
 /* ---------- Funding and policy ---------- */
 M.usfund = {
-  title: 'Funding and policy',
+  title: 'Funding and liquidity',
   init() { /* data arrive by themselves */ },
-  html: () => `<div class="head2"><div><h2>Funding and policy</h2><p class="lede">Where overnight money trades against the Fed's administered rates, and how much liquidity the system holds. SOFR above interest on reserves means repo is tight; heavy use of the reverse repo facility means cash is plentiful.</p></div><div class="kpis" id="uf-kpi"></div></div>
+  html: () => `<div class="head2"><div><h2>Funding and liquidity</h2><p class="lede">Where overnight money trades against the Fed's administered rates, and how much liquidity the system holds. SOFR above interest on reserves means repo is tight; heavy use of the reverse repo facility means cash is plentiful.</p></div><div class="kpis" id="uf-kpi"></div></div>
   <p class="note" id="uf-st"></p><div class="fig sm" id="uf-f"></div><div class="legend" id="uf-l"></div>
   <div class="two"><div><h3>Overnight and term rates</h3><div class="scroll"><table class="stack" id="uf-t"></table></div></div><div><h3>Fed balance sheet and liquidity</h3><div class="scroll"><table class="stack" id="uf-b"></table></div></div></div>`,
   run() { const M = USF.M; $('uf-st').textContent = usNote(); if (!M || !M.asOf) return; const L = id => usLast('d', id);

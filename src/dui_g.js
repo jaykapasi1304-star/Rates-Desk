@@ -26,8 +26,8 @@ M.today = {
    <section class="tcard"><h3>Central banks</h3><div id="td-cb"></div><p class="go"><a href="#calendar">Meetings in detail</a> · <a href="#policy">Policy path</a></p></section>
    <section class="tcard"><h3>Rates on the desk curves</h3><div id="td-rt"></div><p class="go"><a href="#desk">Curves</a> · <a href="#data">Update the data</a></p></section>
    <section class="tcard"><h3>Your book</h3><div id="td-bk"></div><p class="go"><a href="#book">Book</a> · <a href="#risk">Risk</a> · <a href="#pnl">P&amp;L</a></p></section>
-   <section class="tcard"><h3>Top news</h3><div id="td-nw"></div><p class="go"><a href="#news">News and Ask Claude</a></p></section>
-   <section class="tcard"><h3>Auctions</h3><div id="td-au"></div><p class="go"><a href="#auctions">Auctions</a></p></section>
+   <section class="tcard"><h3>Morning note</h3><div id="td-nw"></div><p class="go"><a href="#rnote">Morning note</a> · <a href="#news">News</a> · <a href="#rask">Ask research</a></p></section>
+   <section class="tcard"><h3>Auctions</h3><div id="td-au"></div><p class="go"><a href="#auctions">Positioning and supply</a></p></section>
    <section class="tcard"><h3>Ideas</h3><div id="td-id"></div><p class="go"><a href="#ideas">Ideas</a> · <a href="#rv">Relative value</a></p></section>
    <section class="tcard"><h3>Top signals</h3><div id="td-sg"></div><p class="go"><a href="#signals">Signals</a> · <a href="#models">Models</a></p></section>
   </div>`,
@@ -41,8 +41,9 @@ M.today = {
     let mg = []; try { mg = R.meetingGaps(denv(), f.meetings.filter(m => m.date >= isoAdd(today, -1)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5)); } catch (e) { mg = []; }
     const bp = x => x === null || x === undefined || !isFinite(x) ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(0)} bp`;
     $('td-cb').innerHTML = list(mg.map(m => li(`<b>${esc(m.bank)}</b> ${esc(dayTxt(m.date))}: ${esc(m.expected || '—')}`, `economists ${bp(m.expectedBp)} · market ${bp(m.marketBp)} · desk curve ${bp(m.priced)}`)), 'No meetings in the digest yet.');
-    const nw = [...f.news].sort((a, b) => b.relevance - a.relevance || (b.date || '').localeCompare(a.date || '')).slice(0, 4);
-    $('td-nw').innerHTML = list(nw.map(x => li(esc(x.summary.length > 150 ? x.summary.slice(0, 147).replace(/\s+\S*$/, '') + '…' : x.summary), `${x.date ? esc(wdOf(x.date)) + ' · ' : ''}${esc(x.ccy || '')}${x.tone !== null ? ' · ' + esc(toneTxt(x.tone)) : ''} · ${linkTo(x.source, x.publisher || 'source')}`)), 'No news in the digest yet.');
+    const nt = typeof rsNote === 'function' ? rsNote() : null, nw = [...f.news].sort((a, b) => b.relevance - a.relevance || (b.date || '').localeCompare(a.date || '')).slice(0, 4);
+    if (nt && nt.headline) $('td-nw').innerHTML = `<p><b>${esc(xCut(String(nt.headline), 200))}</b></p>${list((Array.isArray(nt.summary) ? nt.summary : []).filter(x => typeof x === 'string').slice(0, 3).map(x => li(esc(xCut(x, 200)), '')), '')}<p class="note">${esc(String(nt.asOf || nt.at || '').slice(0, 10))}</p>`;
+    else $('td-nw').innerHTML = list(nw.map(x => li(esc(x.summary.length > 150 ? x.summary.slice(0, 147).replace(/\s+\S*$/, '') + '…' : x.summary), `${x.date ? esc(wdOf(x.date)) + ' · ' : ''}${esc(x.ccy || '')}${x.tone !== null ? ' · ' + esc(toneTxt(x.tone)) : ''} · ${linkTo(x.source, x.publisher || 'source')}`)), 'No news in the digest yet.');
     const au = f.auctions.filter(a => a.date >= isoAdd(today, -3) && a.date <= isoAdd(today, 7)).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 7);
     $('td-au').innerHTML = list(au.map(a => li(`${esc(wdOf(a.date))} ${esc(a.country)} ${esc(a.security)}`, a.status === 'results' ? `result: ${a.highYield !== null ? esc(a.highYield.toFixed(3)) + '%' : '—'}${a.bidToCover !== null ? ', cover ' + esc(a.bidToCover.toFixed(2)) : ''}${a.tailBp !== null ? `, tail ${a.tailBp >= 0 ? '+' : '−'}${Math.abs(a.tailBp).toFixed(1)} bp` : ''}` : `scheduled${a.sizeBn !== null ? ', ' + esc(numTxt(a.sizeBn)) + ' bn ' + esc(a.ccy) : ''}`)), 'No auctions in the coming week.');
     $('td-kpi').innerHTML = [kpi('Book value (USD)', '…', ''), kpi('Largest PV01', '…', ''), (() => { const n = f.calendar.filter(x => x.importance === 'high' && x.status !== 'released' && whenMs(x) > now).sort((a, b) => whenMs(a) - whenMs(b))[0]; return kpi('Next high-impact', n ? esc(`${n.ccy} ${n.event}`) : '—', 'm t', n ? esc(`${wdOf(n.date)} ${n.timeIST} IST, ${untilTxt(whenMs(n))}`) : ''); })(),

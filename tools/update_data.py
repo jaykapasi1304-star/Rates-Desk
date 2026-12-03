@@ -1,4 +1,4 @@
-# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official|basis
+# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official|basis|cftc
 # Writes data/usfred_base.json or data/auct_base.json. Keeps the old file whenever a fetch comes back incomplete.
 import datetime as dt, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -65,4 +65,11 @@ def basis():
     if new.get("err") or len(new.get("sec", [])) < 40: sys.exit("basis fetch incomplete: " + "; ".join(new.get("err") or ["too few securities"])[:300])
     save("data/ust_basket.json", new); print("basis", new["pxDate"], len(new["sec"]), "securities")
 
-{"us": us, "auctions": auctions, "official": official, "basis": basis}[sys.argv[1]]()
+def cftc():
+    new, path = fetch("cftc.py", ""), os.path.join(ROOT, "data/cftc.json")
+    try: old = json.load(open(path, encoding="utf-8"))
+    except Exception: old = {"contracts": []}
+    if len(new["contracts"]) < len(old.get("contracts", [])) * 0.6: sys.exit("CFTC fetch incomplete, keeping the old file: " + "; ".join(new.get("err") or [])[:300])
+    save("data/cftc.json", new); print("cftc", new["asOf"], len(new["contracts"]), "contracts")
+
+{"us": us, "auctions": auctions, "official": official, "basis": basis, "cftc": cftc}[sys.argv[1]]()

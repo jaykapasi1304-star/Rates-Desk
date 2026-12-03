@@ -132,18 +132,12 @@ M.calendar = {
 const VDIR = ['lower', 'higher', 'steeper', 'flatter', 'wider', 'tighter', 'unchanged'];
 M.news = {
   title: 'News',
-  html: () => `<div class="head2"><div><h2>News</h2><p class="lede">Central-bank communication, market news and public bank commentary, summarised each night by Claude with a link to every source. Tone runs from −2 to +2: negative points to lower rates (dovish), positive to higher rates (hawkish).</p></div><div class="kpis" id="nw-kpi"></div></div>
+  html: () => `<div class="head2"><div><h2>News</h2><p class="lede">Central-bank communication and market news, summarised each night by Claude with a link to every source. Tone runs from −2 to +2: negative points to lower rates (dovish), positive to higher rates (hawkish). Bank research is in the <a href="#rlib">Library</a>; questions go to <a href="#rask">Ask research</a>.</p></div><div class="kpis" id="nw-kpi"></div></div>
   <p class="note" id="nw-src"></p>
   <div class="form">${fSel('nw-cc', 'Currency', MKTSEL, '')}${fSel('nw-tp', 'Topic', [['', 'All'], ...['data', 'central bank', 'fiscal', 'supply', 'geopolitics', 'credit', 'markets', 'other'].map(t => [t, t[0].toUpperCase() + t.slice(1)])], '')}${fSel('nw-rl', 'Relevance to rates', [['1', 'All'], ['2', 'Medium and high'], ['3', 'High only']], '1')}</div>
   <h3>Central banks</h3><div class="nl" id="nw-cb"></div>
-  <h3>Market news</h3><div class="nl" id="nw-n"></div>
-  <h3>Bank research and commentary (public)</h3><p class="note">Public material only: podcasts, published outlooks and press reports of bank forecasts. Full research from Goldman Sachs, Morgan Stanley or Barclays needs a client login; <a href="#data">Feeds and files</a> lists the routes.</p><div class="nl" id="nw-c"></div>
-  <h3>Ask Claude: what could move next</h3>
-  <div id="nw-ask"><p class="note">Claude reads this digest, the curves the desk is using and your book's PV01, then gives its reading of where rates could go and what that means for the book. It is analysis to test against your own view, not a trading signal. Each question uses your Claude usage.</p>
-   <div class="form">${fSel('nw-hz', 'Horizon', [['week', 'Next week'], ['month', 'Next month'], ['quarter', 'Next quarter']], 'month')}${fSel('nw-tier', 'Depth', [['default', 'Standard'], ['complex', 'Deep (slower)'], ['quick', 'Quick']], 'default')}<label class="f" for="nw-q"><span>Your question (optional)</span><input id="nw-q" data-nolive="1" placeholder="Should I keep the 2s10s steepener into CPI?"></label></div>
-   <div class="row"><button type="button" class="b" id="nw-go">Ask Claude</button><button type="button" class="b g" id="nw-stop" hidden>Stop</button><span class="note" id="nw-am"></span></div><div id="nw-ans"></div></div>`,
-  init() { ['nw-cc', 'nw-tp', 'nw-rl'].forEach(id => $(id).addEventListener('change', () => this.run()));
-    $('nw-go').addEventListener('click', () => this.ask()); $('nw-stop').addEventListener('click', () => { if (this.ctl) this.ctl.abort(); }); },
+  <h3>Market news</h3><div class="nl" id="nw-n"></div>`,
+  init() { ['nw-cc', 'nw-tp', 'nw-rl'].forEach(id => $(id).addEventListener('change', () => this.run())); },
   run() { const f = feedNow(), cc = V('nw-cc'), tp = V('nw-tp'), rl = +V('nw-rl'), today = todayIST();
     $('nw-src').textContent = feedSrcTxt(f);
     const days = [...FEED.days, f], banks = [['Fed', 'USD'], ['ECB', 'EUR'], ['BoE', 'GBP'], ['RBI', 'INR']];
@@ -153,10 +147,8 @@ M.news = {
     $('nw-cb').innerHTML = cb.length ? cb.map(x => item(`${esc(dayTxt(x.date))} · <b>${esc(x.bank)}</b>${x.who ? ' · ' + esc(x.who) : ''}${x.kind ? ' · ' + esc(x.kind) : ''}${x.tone !== null ? ` · <span class="${x.tone > 0 ? 'pm' : x.tone < 0 ? 'pn' : ''}">${esc(toneTxt(x.tone))}</span>` : ''}`, esc(x.summary) + (x.toneWhy ? ` <span class="ref">Tone: ${esc(x.toneWhy)}</span>` : ''), linkTo(x.source, 'Read the source'))).join('') : '<p class="note">Nothing here yet.</p>';
     const nw = f.news.filter(x => ccyPass(cc, x.ccy) && (!tp || x.topic === tp) && x.relevance >= rl).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.relevance - a.relevance);
     $('nw-n').innerHTML = nw.length ? nw.map(x => item(`${esc(x.date ? dayTxt(x.date) : '')}${x.ccy ? ' · <b>' + esc(x.ccy) + '</b>' : ''} · ${esc(x.topic)} · relevance ${'●'.repeat(x.relevance)}${'○'.repeat(3 - x.relevance)}${x.tone !== null ? ` · <span class="${x.tone > 0 ? 'pm' : x.tone < 0 ? 'pn' : ''}">${esc(toneTxt(x.tone))}</span>` : ''}`, esc(x.summary), linkTo(x.source, x.publisher || 'source'))).join('') : '<p class="note">Nothing matches these filters.</p>';
-    const cm = f.commentary.filter(x => !cc || !x.view || !x.view.ccy || ccyPass(cc, x.view.ccy)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-    $('nw-c').innerHTML = cm.length ? cm.map(x => item(`${x.date ? esc(dayTxt(x.date)) + ' · ' : ''}<b>${esc(x.firm)}</b>${x.kind ? ' · ' + esc(x.kind) : ''}${x.title ? ' · ' + esc(x.title) : ''}`, esc(x.summary) + (x.view && (x.view.direction || x.view.instrument) ? `<br><span class="ref">View: ${esc([x.view.ccy, x.view.instrument, x.view.direction, x.view.horizon].filter(Boolean).join(' · '))}</span>` : ''), linkTo(x.source, 'Read or listen'))).join('') : '<p class="note">Nothing here yet.</p>';
-    const can = FEED.sample !== null; $('nw-ask').hidden = false; $('nw-go').disabled = !can || this.busy; if (!can && !this.busy) $('nw-am').textContent = 'Ask Claude works when this page is open in Claude.'; else if (!this.busy) $('nw-am').textContent = '';
-    if (!this.busy && D.askLast && !$('nw-ans').dataset.shown) { this.show(D.askLast); } },
+  },
+
   context(hz) { const f = feedNow(), ev = denv(), today = todayIST(), end = isoAdd(today, hz === 'week' ? 7 : hz === 'month' ? 31 : 92), r1 = x => isFinite(x) && x !== null ? Math.round(x * 10) / 10 : null;
     let pv = {}; try { pv = pv01Now(); } catch (e) { pv = {}; }
     const curves = MKCCY.filter(c => D.markets[c] && ev.mkts[c]).map(c => { const mk = D.markets[c], mkt = ev.mkts[c], oc = mk.curves.find(x => x.role === 'ois'), sp = R.addBD(ev.val, mk.ois.spotLag, mk.cal), par = {};
@@ -172,41 +164,6 @@ M.news = {
       commentary: f.commentary.slice(0, 20).map(x => ({ firm: x.firm, date: x.date, title: x.title, summary: x.summary, view: x.view })),
       auctions: f.auctions.filter(a => a.date >= isoAdd(today, -14) && a.date <= end).slice(0, 40).map(a => ({ country: a.country, date: a.date, security: a.security, status: a.status, sizeBn: a.sizeBn, highYield: a.highYield, bidToCover: a.bidToCover, tailBp: a.tailBp })),
       curves, book: { pv01ByCurrency: Object.fromEntries(Object.entries(pv).map(([c, v]) => [c, Math.round(v)])), pv01Meaning: 'change in value, in that currency, if every curve in the currency rises 1 bp', liveTrades: lv.slice(0, 40).map(t => ({ id: t.id, type: t.type, ccy: t.ccy, what: t.label || '', notional: t.notional || t.face || null })) } }; },
-  async ask() { if (this.busy) return; let sample = FEED.sample; if (!sample) { $('nw-am').textContent = 'Ask Claude works when this page is open in Claude.'; return; }
-    const hz = V('nw-hz'), q = $('nw-q').value.trim().slice(0, 500), tier = V('nw-tier'); let ctx; try { ctx = this.context(hz); } catch (e) { $('nw-am').innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
-    const prompt = `You are helping a rates trader read tonight's market digest for his personal interest-rate book (swaps, swaptions, bonds in USD, EUR, GBP and INR). Work only from the JSON data below: you cannot browse, and must not add facts, figures or events that are not in it. Where the data is thin, stale or missing, say so plainly.
-
-Horizon: the ${ctx.horizon} from ${ctx.today}.${q ? `\nHis question: ${q}` : ''}
-
-Cover:
-1. What the market prices against what economists and central banks signal (meetings: marketReportedBp and deskCurvePricesBp against economistsBp; deskCurve figures are from the curves dated in curves[].curveDataAsOf; tone of central-bank communication, -2 dovish to +2 hawkish).
-2. The scheduled events most likely to move rates over the horizon, and why.
-3. Your reading of likely direction for the front end and the long end by currency, with a rough size in basis points, a confidence, and what would prove it wrong.
-4. What that means for this book, using its PV01 by currency (the value change in that currency if every curve rises 1 bp: a negative PV01 gains when rates fall).
-
-Reply with only a JSON object in this shape:
-{"headline": "one sentence", "summary": "3 to 5 sentences", "drivers": [{"when": "YYYY-MM-DD", "ccy": "USD", "what": "...", "why": "..."}], "views": [{"ccy": "USD", "instrument": "2Y OIS", "direction": "lower", "sizeBp": 10, "horizon": "1 month", "confidence": "medium", "why": "...", "wrongIf": "..."}], "book": "what it means for the positions, by currency", "policy": [{"bank": "Fed", "read": "..."}], "risks": ["..."], "caveats": "..."}
-direction is one of: ${VDIR.join(', ')}. confidence is low, medium or high. Keep each text field under 70 words.
-
-Data:
-${JSON.stringify(ctx)}`;
-    this.busy = true; this.ctl = new AbortController(); $('nw-go').disabled = true; $('nw-stop').hidden = false; $('nw-am').textContent = 'Thinking… (this can take up to a minute)';
-    try { const out = await sample.json(prompt, { modelTier: tier, signal: this.ctl.signal, cache: false, onText: () => { $('nw-am').textContent = 'Writing…'; } });
-      if (!out || typeof out !== 'object' || Array.isArray(out)) throw { code: 'invalid_json', message: 'not an object' };
-      D.askLast = { at: new Date().toISOString(), asOf: ctx.digestAsOf, horizon: ctx.horizon, q, tier, out }; dsave(); this.show(D.askLast); $('nw-am').textContent = '';
-    } catch (e) { const code = e && e.code; $('nw-am').innerHTML = code === 'cancelled' ? 'Stopped.' : `<span class="err">${esc({ not_granted: 'Claude was not allowed for this page.', rate_limited: 'Too many requests or a usage limit: try again later.', invalid_json: 'The answer did not come back in the expected form: try again.', refused: 'Claude declined this request.', session_expired: 'Sign in to Claude again.', prompt_too_large: 'The digest is too large to send: narrow the horizon.' }[code] || 'Claude could not answer just now: try again.')}</span>`;
-      if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) FEED.sample = null; }
-    this.busy = false; $('nw-go').disabled = FEED.sample === null; $('nw-stop').hidden = true; },
-  show(a) { const o = a.out || {}, S = x => typeof x === 'string' ? esc(x.slice(0, 900)) : '', arr = x => Array.isArray(x) ? x.slice(0, 12) : [];
-    const views = arr(o.views).filter(v => v && typeof v === 'object'), drivers = arr(o.drivers).filter(v => v && typeof v === 'object'), pol = arr(o.policy).filter(v => v && typeof v === 'object');
-    $('nw-ans').dataset.shown = '1';
-    $('nw-ans').innerHTML = `<div class="cmp ask"><p class="ref">Claude's reading of the ${a.asOf ? esc(E.fmtD(E.parseDate(a.asOf))) : ''} digest, ${esc(istStamp(a.at))}, horizon: ${S(a.horizon)}${a.q ? `. Question: ${S(a.q)}` : ''}. Analysis to test against your own view, not a trading signal.</p>
-      ${o.headline ? `<p><b>${S(o.headline)}</b></p>` : ''}${o.summary ? `<p>${S(o.summary)}</p>` : ''}
-      ${views.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Market</th><th>Direction</th><th>Size</th><th>Horizon</th><th>Confidence</th><th class="w">Why, and what would prove it wrong</th></tr></thead><tbody>${views.map(v => `<tr><td data-l="Market">${S(v.ccy)} ${S(v.instrument)}</td><td data-l="Direction">${VDIR.includes(v.direction) ? esc(v.direction) : '—'}</td><td data-l="Size">${isFinite(+v.sizeBp) && v.sizeBp !== null ? esc(String(Math.round(+v.sizeBp))) + ' bp' : '—'}</td><td data-l="Horizon">${S(v.horizon)}</td><td data-l="Confidence">${['low', 'medium', 'high'].includes(v.confidence) ? esc(v.confidence) : '—'}</td><td class="w" data-l="Why">${S(v.why)}${v.wrongIf ? `<br><span class="ref">Wrong if: ${S(v.wrongIf)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      ${o.book ? `<h4>For the book</h4><p>${S(o.book)}</p>` : ''}
-      ${drivers.length ? `<h4>What to watch</h4><ul>${drivers.map(d => `<li>${d.when ? esc(dayTxt(String(d.when).slice(0, 10))) + ': ' : ''}<b>${S(d.ccy)} ${S(d.what)}</b>${d.why ? ' · ' + S(d.why) : ''}</li>`).join('')}</ul>` : ''}
-      ${pol.length ? `<h4>Central banks</h4><ul>${pol.map(p => `<li><b>${S(p.bank)}</b>: ${S(p.read)}</li>`).join('')}</ul>` : ''}
-      ${arr(o.risks).length ? `<h4>Risks</h4><ul>${arr(o.risks).map(r => `<li>${S(r)}</li>`).join('')}</ul>` : ''}${o.caveats ? `<p class="ref">${S(o.caveats)}</p>` : ''}</div>`; }
 };
 
 /* ---------- Auctions ---------- */
