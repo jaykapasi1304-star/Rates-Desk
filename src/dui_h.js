@@ -19,7 +19,7 @@ const MW = (() => {
 
 /* ---------- daily calibration per currency: G2++ and BGM to the ATM matrix, correlation anchored to history ---------- */
 const MS = {};
-function corrTarget(c) { const h = D.hist[c], r = h ? R.histCorr(h, '2Y', '10Y') : null;
+function corrTarget(c) { const h = histText(c), r = h ? R.histCorr(h, '2Y', '10Y') : null;
   return r && isFinite(r.corr) ? { L1: 2, L2: 10, target: Math.max(0, Math.min(0.99, r.corr)), src: `your history, last ${r.n} days`, hist: r } : { L1: 2, L2: 10, target: 0.85, src: 'assumed 0.85 (paste a rate history on Relative value to use yours)' }; }
 const mdlKey = c => JSON.stringify([D.val, D.markets[c], corrTarget(c).target]);
 function calibrate(c, force) {
@@ -69,7 +69,7 @@ M.models = {
     heat('mo-h', ['Expiry \\ tenor', ...cfg.tenors], cfg.expiries, mat);
     $('mo-hn').innerHTML = `${ill ? pill('illustrative vol cube') + ' ' : ''}Positive means the market vol is above the model: the swaption is rich against the rest of the matrix; negative means cheap. A smooth model cannot fit every quote, so persistent large misfits are where to look; z-scores appear on Vol RV once ${20 - Math.min(20, (D.mdlHist[c] || []).length)} more days of history are stored.`;
     const pairs = [[1, 5], [2, 10], [2, 30], [5, 30], [10, 30]], gm = MDL.g2(st.P0, g.p), lm = MDL.lmmSetup({ ...st.G.base, p: l.p });
-    table('mo-c', ['Pair', 'G2++', 'BGM', 'History, 1 year', 'History, 3 months'], pairs.map(([a, b]) => { const h1 = D.hist[c] ? R.histCorr(D.hist[c], a + 'Y', b + 'Y', 252) : null, h3 = D.hist[c] ? R.histCorr(D.hist[c], a + 'Y', b + 'Y', 63) : null;
+    table('mo-c', ['Pair', 'G2++', 'BGM', 'History, 1 year', 'History, 3 months'], pairs.map(([a, b]) => { const h1 = histText(c) ? R.histCorr(histText(c), a + 'Y', b + 'Y', 252) : null, h3 = histText(c) ? R.histCorr(histText(c), a + 'Y', b + 'Y', 63) : null;
       return [`${a}Y and ${b}Y swap rates`, (MDL.g2Corr(gm, a, b).corr * 100).toFixed(1) + '%', (MDL.lmmCorr(lm, st.G.q, a, b).corr * 100).toFixed(1) + '%', h1 ? (h1.corr * 100).toFixed(1) + '%' : '—', h3 ? (h3.corr * 100).toFixed(1) + '%' : '—']; }), 'stack');
     $('mo-cn').textContent = `Correlation target: ${st.ct.src}. History uses daily changes of the pasted yields (government bonds for USD from FRED), a proxy for swap rates. When the models imply less correlation than history, curve options (CMS spread caps and floors) are priced with more spread volatility than the market has shown.`; }
 };
@@ -91,7 +91,7 @@ async function modelPrices(t, onRow, isLive = () => true) {
   const c = t.ccy, ev = denv(), mkt = ev.mkts[c], cube = ev.cubes[c], st = await calibrate(c), N = (+t.notional || +t.face || 0) * (t.long === false ? -1 : 1), rows = [];
   const push = r => { if (!isLive()) return; const i = rows.findIndex(x => x.id === r.id); if (i >= 0) rows[i] = r; else rows.push(r); onRow(rows.slice()); };
   const guard = (id, p) => p.catch(e => push({ id, name: MNAME[id] || id, v: NaN, err: 0, note: 'could not price: ' + (e.message || e) }));
-  const desk = R.price(t, ev); push({ id: 'desk', name: MNAME.desk + ({ bermudan: ' (Hull–White, constant σ, tree)', swaption: ' (SABR smile)', callable: ' (Hull–White σ(t), coarse grid)', cmsso: ` (normal, correlation ${(desk.rho * 100).toFixed(0)}%)`, cap: ' (flat vol)' }[t.type] || ''), v: desk.pv, err: 0 });
+  const desk = R.price(t, ev); push({ id: 'desk', name: MNAME.desk + ({ bermudan: ' (Hull–White, constant σ, PDE)', swaption: ' (SABR smile)', callable: ' (Hull–White σ(t), coarse grid)', cmsso: ` (normal, correlation ${(desk.rho * 100).toFixed(0)}%)`, cap: ' (flat vol)' }[t.type] || ''), v: desk.pv, err: 0 });
   const mk = D.markets[c], r = R.resolve(t, mk);
   if (t.type === 'bermudan') {
     const B = R.bermudan(mkt, cube, { index: r.idx, startDate: r.sp, firstEx: t.firstEx, tenor: t.tenor, K: t.K, payer: t.payer, notional: 1, long: true, a: t.a ?? 0.03 }), inp = R.bermInputs(mkt, cube, B, st.G);
@@ -119,7 +119,7 @@ async function modelPrices(t, onRow, isLive = () => true) {
   else if (t.type === 'cmsso') {
     const sp = R.cmsSpreadSpec(mkt, { ...t, startDate: r.start }), L1 = R.tenorYears(R.tenor(t.cmsTenor || '10Y')), L2 = R.tenorYears(R.tenor(t.cmsTenor2 || '2Y'));
     push({ id: 'perf', name: MNAME.perf, v: R.cmsSpreadNormal(mkt, cube, { ...t, startDate: r.start, corr: 0.9999 }).pv, err: 0 });
-    const hc = D.hist[c] ? R.histCorr(D.hist[c], (t.cmsTenor2 || '2Y'), (t.cmsTenor || '10Y')) : null; if (hc) push({ id: 'histc', name: MNAME.histc + ` (${(hc.corr * 100).toFixed(0)}%)`, v: R.cmsSpreadNormal(mkt, cube, { ...t, startDate: r.start, corr: hc.corr }).pv, err: 0 });
+    const hc = histText(c) ? R.histCorr(histText(c), (t.cmsTenor2 || '2Y'), (t.cmsTenor || '10Y')) : null; if (hc) push({ id: 'histc', name: MNAME.histc + ` (${(hc.corr * 100).toFixed(0)}%)`, v: R.cmsSpreadNormal(mkt, cube, { ...t, startDate: r.start, corr: hc.corr }).pv, err: 0 });
     const gi = MDL.g2Corr(MDL.g2(st.P0, st.g2.p), L2, L1).corr; push({ id: 'g2ic', name: MNAME.g2ic + ` (${(gi * 100).toFixed(0)}%)`, v: R.cmsSpreadNormal(mkt, cube, { ...t, startDate: r.start, corr: gi }).pv, err: 0 });
     await guard('g2c', MW.call('cmsSpread', { kind: 'g2', P0: sp.P0, p: st.g2.p, per: sp.per, K: sp.K, cp: sp.cp }).then(x => push({ id: 'g2c', name: MNAME.g2c, v: sp.N * x.pv, err: 0, note: 'no smile: fitted to ATM vols' }))); }
   else if (t.type === 'cap') {
@@ -169,7 +169,7 @@ async function bookModels(c) { const tr = D.book.filter(t => t.ccy === c && t.st
     const cfg = D.markets[c].vol, z = residZ(c), mat = cfg.expiries.map(() => cfg.tenors.map(() => NaN)); st.cells.forEach((x, i) => { mat[x.i][x.j] = z ? z[i] : st.g2.resid[i]; });
     heat('vr-mm', ['Expiry \\ tenor', ...cfg.tenors], cfg.expiries, mat);
     $('vr-mn').innerHTML = `${st.illustrative ? pill('illustrative vol cube') + ' ' : ''}${z ? 'Showing z-scores of today\'s misfit against its own history: above +2 is unusually rich, below −2 unusually cheap.' : `Showing misfits in bp (z-scores need 20 stored days; ${(D.mdlHist[c] || []).length} so far).`} Rich cells are candidates to sell (or to fund a purchase of cheap ones with similar vega).`;
-    const gm = MDL.g2(st.P0, st.g2.p), rows = [[2, 10], [2, 30], [5, 30]].map(([a, b]) => { const g = MDL.g2Corr(gm, a, b).corr, h = D.hist[c] ? R.histCorr(D.hist[c], a + 'Y', b + 'Y', 63) : null;
+    const gm = MDL.g2(st.P0, st.g2.p), rows = [[2, 10], [2, 30], [5, 30]].map(([a, b]) => { const g = MDL.g2Corr(gm, a, b).corr, h = histText(c) ? R.histCorr(histText(c), a + 'Y', b + 'Y', 63) : null;
       return [`${a}s${b}s`, (g * 100).toFixed(1) + '%', h ? (h.corr * 100).toFixed(1) + '%' : '—', h ? `<span class="${sgnCls(h.corr - g)}">${((h.corr - g) * 100).toFixed(1)} pts</span>` : '—', h ? (h.corr > g + 0.05 ? 'curve options look expensive: sell spread vol' : h.corr < g - 0.05 ? 'curve options look cheap: buy spread vol' : 'in line') : 'paste a history']; });
     table('vr-cr', ['Spread', 'G2++ implied', 'Realised, 3 months', 'Realised − implied', 'Reading'], rows, 'stack');
     $('vr-cn').textContent = 'Spread volatility is σ1² + σ2² − 2ρσ1σ2: lower correlation means a more volatile spread and dearer CMS spread options. The implied number comes from G2++ anchored to the correlation target, so it moves when the vol matrix moves.'; };
@@ -194,7 +194,7 @@ function govtFit(c) { const mk = D.markets[c], g = mk.curves.find(x => x.role ==
   legend('rv-gl', [['Svensson fit', 'var(--pr)'], [g.label || g.id, 'var(--ca)', true]]);
   table('rv-gt', ['Tenor', 'Market', 'Fitted', 'Residual', 'Reading'], fit.rows.map((r, i) => [pts[i].tenor, pct(r.y), pct(r.fit), sBp(r.residBp, 1), Math.abs(r.residBp) < 1.5 ? 'on the curve' : r.residBp > 0 ? 'cheap (yield above curve)' : 'rich (yield below curve)']), 'stack');
   $('rv-gn').textContent = `Par yields of ${g.label || g.id}, ${f === 2 ? 'semi-annual' : 'annual'} coupons. β = ${fit.p.slice(0, 4).map(v => (v * 100).toFixed(2) + '%').join(', ')}; τ = ${fit.p[4].toFixed(2)}, ${fit.p[5].toFixed(2)} years.`; return fit; }
-function svHistory(c) { const t = D.hist[c]; if (!t) { $('rv-shs').textContent = 'Paste a rate history above first.'; return; }
+function svHistory(c) { const t = histText(c); if (!t) { $('rv-shs').textContent = 'Paste a rate history above first.'; return; }
   let h; try { h = R.parseHistory(t); } catch (e) { $('rv-shs').textContent = e.message; return; }
   const T = h.cols.map(x => R.tenorYears(R.tenor(x) || { n: NaN, u: 'Y' })), keep = h.X.map((r, i) => i).filter(i => h.X[i].filter(isFinite).length >= 6).slice(-400), f = Math.round(12 / ((D.markets[c].bond && D.markets[c].bond.months) || 6));
   $('rv-shs').textContent = `Refitting ${keep.length} days…`;
@@ -228,7 +228,7 @@ function fitBonds(c) { const txt = $('rv-bx').value.trim(); D.bondTxt[c] = txt; 
     .catch(e => { $('rv-bs').textContent = e.message; }); }
 /* real-world Vasicek fitted to the overnight fixings (or a short tenor of the history), the FN6813 notes §1.2 regression */
 function expPath(c) { const fx = (D.fixings[c] && D.fixings[c].OIS) || {}, ds = Object.keys(fx).sort(); let r = ds.map(d => +fx[d]).filter(isFinite), src = `${ds.length} overnight fixings`;
-  if (r.length < 120 && D.hist[c]) { try { const h = R.parseHistory(D.hist[c]), j = ['1M', '3M', '6M'].map(x => h.cols.indexOf(x)).find(x => x >= 0); if (j !== undefined && j >= 0) { r = h.X.map(x => x[j]).filter(isFinite); src = `${h.cols[j]} yields from your history`; } } catch (e) { /* none */ } }
+  if (r.length < 120 && histText(c)) { try { const h = R.parseHistory(histText(c)), j = ['1M', '3M', '6M'].map(x => h.cols.indexOf(x)).find(x => x >= 0); if (j !== undefined && j >= 0) { r = h.X.map(x => x[j]).filter(isFinite); src = `${h.cols[j]} yields from your history`; } } catch (e) { /* none */ } }
   if (r.length < 120) { $('rv-en').textContent = 'Needs at least 120 days of overnight fixings or a short-tenor history to estimate the real-world path.'; plot($('rv-ef'), { series: [] }); $('rv-et').innerHTML = ''; return null; }
   r = r.slice(-756).map(v => v / 100); const dt = 1 / 252, x = r.slice(0, -1), y = r.slice(1), n = x.length, mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n; let sxy = 0, sxx = 0; x.forEach((u, i) => { sxy += (u - mx) * (y[i] - my); sxx += (u - mx) ** 2; });
   const beta = Math.min(sxy / sxx, 0.99995), alpha = my - beta * mx, b = -Math.log(beta) / dt, th = alpha / (1 - beta), r0 = r[r.length - 1], mkt = denv().mkts[c], ts = Array.from({ length: 41 }, (_, i) => i * 0.25);
@@ -243,8 +243,8 @@ function expPath(c) { const fx = (D.fixings[c] && D.fixings[c].OIS) || {}, ds = 
 let SCR = null;
 M.scen = {
   title: 'Scenarios',
-  html: () => `<div class="head2"><div><h2>Scenarios: value at risk, expected shortfall and stress</h2><p class="lede">How much the book could lose over a day or ten. Rate moves come from your pasted history (principal components of daily changes) or, without one, from G2++ fitted to the vol cube. The book is fully revalued along each factor and the loss distribution is simulated from 400,000 draws on the background workers.</p></div><div class="kpis" id="sc-kpi"></div></div>
-  <div class="form">${fSel('sc-h', 'Horizon', [['1', '1 day'], ['10', '10 days']], '1')}${fSel('sc-d', 'Distribution', [['5', 'Fat tails (Student t, 5 degrees)'], ['0', 'Normal']], '5')}${fNum('sc-x', 'Correlation of level moves across currencies', 0.5, { step: 0.05 })}</div>
+  html: () => `<div class="head2"><div><h2>Scenarios: factor-model VaR, expected shortfall and stress</h2><p class="lede">A second, independent estimate of how much the book could lose over a day or ten, next to the full-revaluation VaR on Risk: VaR and ES. Rate moves come from principal components of daily changes in each currency's history (yours, or the official files), or from G2++ fitted to the vol cube where there is none; correlations across currencies are measured on the days the histories share. The book is fully revalued along each factor and the loss distribution is simulated from 400,000 draws on the background workers.</p></div><div class="kpis" id="sc-kpi"></div></div>
+  <div class="form">${fSel('sc-h', 'Horizon', [['1', '1 day'], ['10', '10 days']], '1')}${fSel('sc-d', 'Distribution', [['5', 'Fat tails (Student t, 5 degrees)'], ['0', 'Normal']], '5')}${fSel('sc-xm', 'Cross-currency correlation', [['hist', 'Measured from history'], ['set', 'The number below, for every pair']], 'hist')}${fNum('sc-x', 'Correlation of level moves across currencies', 0.5, { step: 0.05 })}</div>
   <div class="row"><button type="button" class="b" id="sc-go">Run</button><span class="note" id="sc-s"></span></div>
   <div class="grid"><div><div class="fig sm" id="sc-f"></div><p class="note" id="sc-fn"></p></div><div><h3>By currency (stand-alone)</h3><div class="scroll"><table class="stack" id="sc-c"></table></div></div></div>
   <h3>Sensitivity to each factor (full revaluation, USD)</h3><div class="scroll"><table class="stack" id="sc-g"></table></div>
@@ -254,7 +254,7 @@ M.scen = {
   run() { if (!SCR) { $('sc-kpi').innerHTML = kpi('Value at risk', '—', '', 'press Run'); return; } scenShow(); }
 };
 function factorModel(c) { /* PCA of daily bp changes from history, else G2++-implied covariance of par swap rates */
-  if (D.hist[c]) { try { const h = R.parseHistory(D.hist[c]), cols = h.cols.filter(x => R.tenor(x)), T = cols.map(x => R.tenorYears(R.tenor(x))), idx = cols.map(x => h.cols.indexOf(x));
+  if (histText(c)) { try { const h = R.parseHistory(histText(c)), cols = h.cols.filter(x => R.tenor(x)), T = cols.map(x => R.tenorYears(R.tenor(x))), idx = cols.map(x => h.cols.indexOf(x));
       const X = h.X.filter(r => idx.every(j => isFinite(r[j]))).slice(-501).map(r => idx.map(j => r[j] * 100)); if (X.length > 60) {
         const dX = X.slice(1).map((r, i) => r.map((v, j) => v - X[i][j])), n = T.length, mu = T.map((_, j) => dX.reduce((s, r) => s + r[j], 0) / dX.length);
         const C = T.map((_, a) => T.map((_, b) => dX.reduce((s, r) => s + (r[a] - mu[a]) * (r[b] - mu[b]), 0) / (dX.length - 1))), eg = MDL.jacobiEig(C), k = Math.min(3, n);
@@ -282,13 +282,28 @@ function* scenGen(opt) {
       out.hs.push(...sc.slice(0, 8).map(x => ({ c, ...x })));
       const worst = w10.reduce((b, v) => { const lvl = v.reduce((s, x) => s + x, 0) / v.length; return Math.abs(lvl) > Math.abs(b.lvl) ? { v, lvl } : b; }, { v: null, lvl: 0 }); if (worst.v) { const v = valueAt(c, worst.v, fm.T); out.stress.push({ c, name: `${nm}: largest 10-day move in your history (${worst.lvl >= 0 ? '+' : '−'}${Math.abs(worst.lvl).toFixed(0)} bp on average)`, pnl: (v - V0) / fx }); } } }
   return { ...out, fms, opt }; }
-function scenRun() { const opt = { h: +V('sc-h') || 1, df: +V('sc-d'), x: Math.max(-0.99, Math.min(0.99, isFinite(V('sc-x')) ? V('sc-x') : 0.5)) };
-  const need = [...new Set(D.book.filter(t => t.status !== 'terminated').map(t => t.ccy))].filter(c => !D.hist[c]);
+/* correlation of every factor with every other, measured on the days the currencies' histories share; within a currency the principal
+   components are uncorrelated by construction. Made positive semi-definite by clipping eigenvalues, then rescaled to a unit diagonal. */
+function factorCorr(res, cs, x) { const off = {}; let n = 0; cs.forEach(c => { off[c] = n; n += res.ccys[c].g.length; });
+  const C = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))), score = {}, used = [];
+  cs.forEach(c => { const fm = res.fms[c]; if (!fm || !fm.dX) return; const m = new Map(); fm.dX.forEach((d, t) => { m.set(+fm.dates[t], fm.vec.map((v, k) => d.reduce((s, q, j) => s + q * v[j], 0) / Math.sqrt(Math.max(fm.lam[k], 1e-12)))); }); score[c] = m; });
+  let days = 0;
+  cs.forEach((a, i) => cs.forEach((b, j) => { if (j <= i) return; const ka = res.ccys[a].g.length, kb = res.ccys[b].g.length;
+    if (score[a] && score[b]) { const ds = [...score[a].keys()].filter(d => score[b].has(d)); if (ds.length >= 60) { days = Math.max(days, ds.length); used.push(`${a}–${b}`);
+        for (let p = 0; p < ka; p++) for (let q = 0; q < kb; q++) { const u = ds.map(d => score[a].get(d)[p]), w = ds.map(d => score[b].get(d)[q]), mu = u.reduce((s, z) => s + z, 0) / u.length, mw = w.reduce((s, z) => s + z, 0) / w.length;
+          let suw = 0, suu = 0, sww = 0; for (let t = 0; t < u.length; t++) { suw += (u[t] - mu) * (w[t] - mw); suu += (u[t] - mu) ** 2; sww += (w[t] - mw) ** 2; } const r = suw / Math.sqrt(suu * sww) || 0; C[off[a] + p][off[b] + q] = C[off[b] + q][off[a] + p] = r; } return; } }
+    for (let p = 0; p < ka; p++) for (let q = 0; q < kb; q++) C[off[a] + p][off[b] + q] = C[off[b] + q][off[a] + p] = p === 0 && q === 0 ? x : 0; }));
+  const eg = MDL.jacobiEig(C), L = eg.values.map(v => Math.max(v, 1e-8)), M = C.map((_, i) => C.map((__, j) => L.reduce((s, l, k) => s + l * eg.vectors[k][i] * eg.vectors[k][j], 0))), dg = M.map((r, i) => Math.sqrt(r[i]));
+  return { C: M.map((r, i) => r.map((v, j) => v / (dg[i] * dg[j]))), used, days }; }
+function scenRun() { const opt = { h: +V('sc-h') || 1, df: +V('sc-d'), x: Math.max(-0.99, Math.min(0.99, isFinite(V('sc-x')) ? V('sc-x') : 0.5)), xm: ($('sc-xm') || {}).value || 'hist' };
+  const need = [...new Set(D.book.filter(t => t.status !== 'terminated').map(t => t.ccy))].filter(c => !histText(c));
   $('sc-s').textContent = need.length ? `Calibrating models for ${need.join(', ')} (no history)…` : 'Starting…';
   Promise.allSettled(need.map(c => calibrate(c))).then(() => runSteps(scenGen(opt), s => progress('sc-s', s.p, s.label), (res, err) => { if (err) { fail('sc-s', err); return; }
     const cs = Object.keys(res.ccys), nf = cs.reduce((s, c) => s + res.ccys[c].g.length, 0), Cm = Array.from({ length: nf }, (_, i) => Array.from({ length: nf }, (_, j) => i === j ? 1 : 0)), g = [], Hb = Array.from({ length: nf }, () => new Array(nf).fill(0)), off = {}; let o = 0;
     cs.forEach(c => { off[c] = o; const r = res.ccys[c]; r.g.forEach((v, i) => { g.push(v); r.H[i].forEach((w, j) => { Hb[o + i][o + j] = w; }); }); o += r.g.length; });
-    cs.forEach((a, i) => cs.forEach((b, j) => { if (i < j) { Cm[off[a]][off[b]] = Cm[off[b]][off[a]] = opt.x; } }));
+    let FC = null; if (opt.xm === 'hist') { FC = factorCorr(res, cs, opt.x); FC.C.forEach((r, i) => r.forEach((v, j) => { Cm[i][j] = v; })); }
+    else cs.forEach((a, i) => cs.forEach((b, j) => { if (i < j) { Cm[off[a]][off[b]] = Cm[off[b]][off[a]] = opt.x; } }));
+    opt.fc = FC ? (FC.used.length ? `measured over ${FC.days} shared days (${FC.used.join(', ')})` : `no shared history: ${opt.x} for level moves`) : `${opt.x} for every pair`;
     const chol = MDL.cholesky(Cm), base = { nf, chol, g, H: Hb, n: 400000 / MW.n, df: opt.df, scale: Math.sqrt(opt.h) };
     $('sc-s').textContent = 'Simulating 400,000 draws…';
     Promise.all(Array.from({ length: MW.n }, (_, k) => MW.call('scen', { ...base, seed: 101 + k }))).then(parts => {
@@ -296,7 +311,7 @@ function scenRun() { const opt = { h: +V('sc-h') || 1, df: +V('sc-d'), x: Math.m
       cs.forEach(c => { const r = res.ccys[c], k = r.g.length; solo[c] = MDL.tailStats(MDL.scenarioPnl({ nf: k, chol: MDL.cholesky(Array.from({ length: k }, (_, i) => Array.from({ length: k }, (_, j) => i === j ? 1 : 0))), g: r.g, H: r.H, n: 100000, seed: 7, df: opt.df, scale: Math.sqrt(opt.h) })); });
       SCR = { res, var99: merge('var99'), es975: merge('es975'), var95: merge('var95'), hist: parts[0].hist, solo, opt, at: new Date() }; $('sc-s').textContent = `Done: ${n.toLocaleString()} draws.`; scenShow(); }).catch(e => fail('sc-s', e)); })); }
 function scenShow() { const S = SCR, o = S.opt, hz = o.h === 1 ? '1 day' : '10 days';
-  $('sc-kpi').innerHTML = [kpi(`VaR 99%, ${hz}`, short(S.var99, 'USD'), 'm', 'loss exceeded on 1 day in 100'), kpi(`Expected shortfall 97.5%`, short(S.es975, 'USD'), 'm', 'average loss beyond the 2.5% tail'), kpi('VaR 95%', short(S.var95, 'USD'), '', hz), kpi('Distribution', o.df ? 'Student t (5)' : 'normal', '', `level correlation ${o.x}`)].join('');
+  $('sc-kpi').innerHTML = [kpi(`Factor-model VaR 99%, ${hz}`, short(S.var99, 'USD'), 'm', 'loss exceeded on 1 day in 100'), kpi(`Expected shortfall 97.5%`, short(S.es975, 'USD'), 'm', 'average loss beyond the 2.5% tail'), kpi('VaR 95%', short(S.var95, 'USD'), '', hz), kpi('Distribution', o.df ? 'Student t (5)' : 'normal', '', `cross-currency: ${o.fc || o.x}`)].join('');
   const h = S.hist; plot($('sc-f'), { series: [], hist: h.c.map((n, i) => ({ x0: (h.lo + i * h.w) / 1e3, x1: (h.lo + (i + 1) * h.w) / 1e3, h: n })), xf: x => '$' + x.toFixed(0) + 'k', yf: y => y.toFixed(0), label: 'draws' });
   $('sc-fn').textContent = `P&L distribution of one simulated draw set (USD thousands). Each currency's curve moves along its top principal components; within a currency the book is revalued exactly along each factor and each pair of factors, so option convexity is captured.`;
   table('sc-c', ['Currency', 'Factors from', 'Explained', 'VaR 99%', 'ES 97.5%'], Object.entries(S.res.ccys).map(([c, r]) => [c, esc(r.fm.src), (r.fm.share * 100).toFixed(1) + '%', short(S.solo[c].var99, 'USD'), short(S.solo[c].es975, 'USD')]), 'stack');
@@ -328,7 +343,7 @@ function sigCollect(c, list) { const ev = denv(), mkt = ev.mkts[c], mk = D.marke
   const B = RVH[c + ':bonds']; if (B) [...B].sort((x, y) => Math.abs(y.res) - Math.abs(x.res)).slice(0, 3).forEach(b => add({ area: 'Bonds', idea: `${b.res > 0 ? 'Sell' : 'Buy'} ${b.cusip} (${b.cpn.toFixed(3)}% ${E.fmtD(b.mat)})`, why: `${sBp(b.res, 1)} against the fitted bond curve`, score: Math.abs(b.res) / 3, link: 'rv' }));
   const st = MS[c]; if (st && st.status === 'done') { const z = residZ(c); st.cells.forEach((x, i) => { const r = st.g2.resid[i], zz = z ? z[i] : NaN, sc = isFinite(zz) ? Math.abs(zz) : Math.abs(r) / 4;
       if (sc >= 1.5) add({ area: 'Vol', idea: `${r > 0 ? 'Sell' : 'Buy'} ${x.ex}×${x.tn} ATM straddles`, why: `${ill ? '[illustrative vols] ' : ''}market ${r > 0 ? 'above' : 'below'} G2++ by ${Math.abs(r).toFixed(1)} bp${isFinite(zz) ? `, z ${zz.toFixed(1)}` : ''}`, score: ill ? sc / 3 : sc, link: 'volrv' }); });
-    const h = D.hist[c] ? R.histCorr(D.hist[c], '2Y', '10Y', 63) : null; if (h) { const g = MDL.g2Corr(MDL.g2(st.P0, st.g2.p), 2, 10).corr, d = h.corr - g; if (Math.abs(d) >= 0.05) add({ area: 'Correlation', idea: `${d > 0 ? 'Sell' : 'Buy'} 2s10s CMS spread options`, why: `realised correlation ${(h.corr * 100).toFixed(0)}% vs implied ${(g * 100).toFixed(0)}%`, score: Math.abs(d) / 0.05, link: 'volrv' }); } }
+    const h = histText(c) ? R.histCorr(histText(c), '2Y', '10Y', 63) : null; if (h) { const g = MDL.g2Corr(MDL.g2(st.P0, st.g2.p), 2, 10).corr, d = h.corr - g; if (Math.abs(d) >= 0.05) add({ area: 'Correlation', idea: `${d > 0 ? 'Sell' : 'Buy'} 2s10s CMS spread options`, why: `realised correlation ${(h.corr * 100).toFixed(0)}% vs implied ${(g * 100).toFixed(0)}%`, score: Math.abs(d) / 0.05, link: 'volrv' }); } }
   if (a && !a.error) mk.vol.expiries.forEach((e, i) => mk.vol.tenors.forEach((t, j) => { const L = R.tenorYears(R.tenor(t)), n = a.rv.reduce((b, r) => { const y = R.tenorYears(R.tenor(r.col) || { n: 0, u: 'Y' }); return !b || Math.abs(y - L) < Math.abs(b.y - L) ? { ...r, y } : b; }, null);
     if (n && i === 3) { const gap = mk.vol.atm[i][j] - n.m3; if (Math.abs(gap) >= 20) add({ area: 'Vol', idea: `${gap > 0 ? 'Sell' : 'Buy'} 1Y×${t} straddles (implied vs realised)`, why: `${ill ? '[illustrative vols] ' : ''}implied ${mk.vol.atm[i][j]} bp vs realised ${n.m3.toFixed(0)} bp (3 months, ${n.col})`, score: (ill ? 0.3 : 1) * Math.abs(gap) / 20, link: 'volrv' }); } }));
   try { const f = typeof FEED !== 'undefined' && FEED.latest ? R.meetingGaps(ev, (FEED.latest.meetings || []).filter(m => m.ccy === c)) : []; f.forEach(m => { if (m.gap !== null && isFinite(m.gap) && Math.abs(m.gap) >= 8) add({ area: 'Policy', idea: `${m.gap > 0 ? 'Receive' : 'Pay'} the OIS spanning the ${m.bank || c} meeting on ${m.date}`, why: `desk curve prices ${sBp(m.priced, 0)}, economists expect ${sBp(m.expectedBp, 0)}`, score: Math.abs(m.gap) / 8, link: 'calendar' }); }); } catch (e) { /* no feed */ }

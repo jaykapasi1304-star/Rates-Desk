@@ -62,8 +62,8 @@ function price(tr, ev, opt = {}) {
         settle: s.settle, physical: s.physical, market: s.market, Acash: s.Acash, cashConvexity: s.cashConvexity };
       break; }
     case 'bermudan': {
-      const b = RD.bermudan(mkt, cube, { index: r.idx, startDate: r.sp, firstEx: tr.firstEx, tenor: tr.tenor, K: tr.K, payer: tr.payer, notional: N, long: tr.long !== false, a: tr.a ?? 0.03, sigma: tr.sigma, sigmaGuess: opt.sigmaGuess, steps: tr.steps });
-      res = { pv: b.pv, sigma: b.sigma, a: b.a, maxEuro: b.maxEuro, switchVal: b.switchVal, co: b.co, steps: b.steps, pts: b.co.map(e => [e.t, e.L]) };
+      const b = RD.bermudan(mkt, cube, { index: r.idx, startDate: r.sp, firstEx: tr.firstEx, tenor: tr.tenor, K: tr.K, payer: tr.payer, notional: N, long: tr.long !== false, a: tr.a ?? 0.03, sigma: tr.sigma, sigmaGuess: opt.sigmaGuess, steps: tr.steps, method: tr.steps ? 'tree' : 'pde' });
+      res = { pv: b.pv, sigma: b.sigma, a: b.a, maxEuro: b.maxEuro, switchVal: b.switchVal, co: b.co, steps: b.steps, method: b.method || 'tree', pts: b.co.map(e => [e.t, e.L]) };
       break; }
     case 'cap': {
       const uEnd = RD.addTU(r.start, RD.tenor(tr.tenor)), fm = tr.freqMonths || (r.idx === 'OIS' ? 3 : RD.termIdx(mk, r.idx).months);
@@ -72,7 +72,9 @@ function price(tr, ev, opt = {}) {
       const proj = mkt.proj(r.idx), K = tr.K / 100, cp = tr.isCap ? 1 : -1, vol = (tr.volBp || 100) / 1e4, sg = tr.long === false ? -1 : 1, rows = [];
       let pv = 0;
       def.flt.forEach(p => { if (p.pay <= val) return;
-        const F = RD.fltAmount(mkt, def, p, proj, ev.fixings, notes) / p.a, Ts = (p.s - val) / 365, Te = (p.e - val) / 365;
+        /* compounded in arrears: the variance decays to zero at the last fixing date (the business day before the period end), when the
+           last overnight rate in the period is set; QuantLib's BlackCompoundingOvernightIndexedCouponPricer uses the same date */
+        const F = RD.fltAmount(mkt, def, p, proj, ev.fixings, notes) / p.a, Ts = (p.s - val) / 365, Te = ((def.kind === 'ois' ? RD.addBD(p.e, -1, r.cal) : p.e) - val) / 365;
         const Tv = def.kind === 'ois' ? (Ts >= 0 ? Ts + (Te - Ts) / 3 : Te ** 3 / (3 * (Te - Ts) ** 2)) : Math.max((p.fix - val) / 365, 0);
         const u = bach(F, K, vol, Tv, cp), v = sg * N * p.a * mkt.disc.dfD(p.pay) * u; pv += v; rows.push({ s: p.s, e: p.e, pay: p.pay, a: p.a, F, Tv, pv: v }); });
       res = { pv, rows, volBp: tr.volBp || 100, matured: !rows.length };
@@ -201,11 +203,18 @@ const SCEN = [
   { id: 'flat', name: 'Bull flattener (2Y −5, 10Y −25, 30Y −35)', f: y => -(y <= 2 ? 5 : y <= 10 ? 5 + (y - 2) * 2.5 : Math.min(25 + (y - 10) * 0.5, 35)) },
   { id: 'hike', name: 'Front-end hike (≤1Y +25, fading to 0 at 5Y)', f: y => y <= 1 ? 25 : y >= 5 ? 0 : 25 * (5 - y) / 4 },
   { id: 'twist', name: 'Twist (2Y +20, 10Y 0, 30Y −15)', f: y => y <= 2 ? 20 : y <= 10 ? 20 * (10 - y) / 8 : -Math.min((y - 10) * 0.75, 15) },
-  { id: 'vol+', name: 'Swaption vols +20% relative', vol: 0.2 }, { id: 'vol-', name: 'Swaption vols −20% relative', vol: -0.2 }
+  { id: 'vol+', name: 'Swaption vols +20% relative', vol: 0.2 }, { id: 'vol-', name: 'Swaption vols −20% relative', vol: -0.2 },
+  /* spread and basis moves: VaR cannot see these where swap curves follow government yields for want of swap history (USD, EUR) */
+  { id: 'usw+', name: 'USD swap spreads +10 bp (SOFR curve up, Treasuries unchanged)', f: (y, role, ccy) => (ccy === 'USD' && role !== 'govt' ? 10 : 0) },
+  { id: 'usw-', name: 'USD swap spreads −10 bp (SOFR curve down, Treasuries unchanged)', f: (y, role, ccy) => (ccy === 'USD' && role !== 'govt' ? -10 : 0) },
+  { id: 'esw+', name: 'EUR swap spreads +10 bp (€STR and EURIBOR curves up, Bunds unchanged)', f: (y, role, ccy) => (ccy === 'EUR' && role !== 'govt' ? 10 : 0) },
+  { id: 'esw-', name: 'EUR swap spreads −10 bp (€STR and EURIBOR curves down, Bunds unchanged)', f: (y, role, ccy) => (ccy === 'EUR' && role !== 'govt' ? -10 : 0) },
+  { id: 'basis', name: 'Term basis +5 bp (EURIBOR and other term-index curves over their OIS curve)', f: (y, role) => (role === 'term' ? 5 : 0) }
 ];
+const roleOf = (markets, ccy, cid) => { const c = markets[ccy] && markets[ccy].curves.find(x => x.id === cid); return c ? c.role : ''; };
 function* scenGen(book, markets, val, opt = {}) {
   const base = opt.base || value(book, env(markets, val, { fixings: opt.fixings })), out = [];
-  for (const s of SCEN) { const ev = env(markets, val, { fixings: opt.fixings, shift: s.f ? (ccy, cid, qi, q, y) => s.f(y) : null, volBump: s.vol ? () => ({ rel: s.vol }) : null });
+  for (const s of SCEN) { const ev = env(markets, val, { fixings: opt.fixings, shift: s.f ? (ccy, cid, qi, q, y) => s.f(y, roleOf(markets, ccy, cid), ccy) : null, volBump: s.vol ? () => ({ rel: s.vol }) : null });
     const v = value(book, ev), by = {}; let tot = 0; v.rows.forEach(r => { const d = r.pvUSD - base.byId[r.id].pvUSD; by[r.id] = d; if (isFinite(d)) tot += d; });
     out.push({ ...s, pnlUSD: tot, by }); yield { done: out.length, total: SCEN.length }; }
   return out; }

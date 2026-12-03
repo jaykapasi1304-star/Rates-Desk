@@ -240,6 +240,20 @@ function hwTree(curve, a, s, times, stepsPerYear = 48) {
     cur[n] = Math.exp(-(x + phi[i]) * dt) * (pd * Vn[cl(i + 1, c - 1)] + pm * Vn[cl(i + 1, c)] + pu * Vn[cl(i + 1, c + 1)]); }); return cur; };
   return { grid, N, dx, jmin, jmax, br, phi, Q, roll, W, x: (i, n) => (jmin[i] + n) * dx[i], step: t => { let i = 0; while (i < N && grid[i] < t - 1e-10) i++; return i; } };
 }
+/* Brent's minimiser (parabolic steps with golden-section fallback; Brent 1973, ch. 5): same answer as golden-section search on a
+   unimodal function, in about a third of the evaluations */
+function brentMin(f, a, b, tol = 1e-9) {
+  const C = 0.3819660112501051; let x = a + C * (b - a), w = x, v = x, fx = f(x), fw = fx, fv = fx, d = 0, e = 0;
+  for (let it = 0; it < 200; it++) { const m = 0.5 * (a + b), t1 = tol * 0.5 + 1e-14 * Math.abs(x), t2 = 2 * t1;
+    if (Math.abs(x - m) <= t2 - 0.5 * (b - a)) break;
+    let golden = true;
+    if (Math.abs(e) > t1) { let r = (x - w) * (fx - fv), q = (x - v) * (fx - fw), p = (x - v) * q - (x - w) * r; q = 2 * (q - r); if (q > 0) p = -p; else q = -q;
+      const eo = e; e = d; if (Math.abs(p) < Math.abs(0.5 * q * eo) && p > q * (a - x) && p < q * (b - x)) { d = p / q; const u = x + d; if (u - a < t2 || b - u < t2) d = x < m ? t1 : -t1; golden = false; } }
+    if (golden) { e = (x < m ? b : a) - x; d = C * e; }
+    const u = Math.abs(d) >= t1 ? x + d : x + (d > 0 ? t1 : -t1), fu = f(u);
+    if (fu <= fx) { if (u < x) b = x; else a = x; v = w; fv = fw; w = x; fw = fx; x = u; fx = fu; }
+    else { if (u < x) a = u; else b = u; if (fu <= fw || w === x) { v = w; fv = fw; w = u; fw = fu; } else if (fu <= fv || v === x || v === w) { v = u; fv = fu; } } }
+  return x; }
 /* Bermudan swaption: exercise at the start of each fixed period from firstEx, into the remaining co-terminal swap */
 function bermudan(mkt, cube, p) {
   const mk = mkt.mk, val = mkt.val, cal = mk.cal, spot = p.index && p.index !== 'OIS' ? RD.termIdx(mk, p.index).spotLag : mk.ois.spotLag;
@@ -256,8 +270,21 @@ function bermudan(mkt, cube, p) {
   const model = (sg, e) => hw(mkt.disc, a, sg).european(e.t, x => swapAt(hw(mkt.disc, a, sg), def, e.t, x, K, tOf, bOf, e.s0), cp);
   const err = sg => co.reduce((s, e) => s + (model(sg, e) / e.mkt - 1) ** 2, 0);
   let aFit = a; if (p.fitA && !(p.sigma > 0)) { const r = nelderMead(([la, ls]) => co.reduce((s0, e) => s0 + (hw(mkt.disc, Math.exp(la), Math.exp(ls)).european(e.t, x => { const mm = hw(mkt.disc, Math.exp(la), Math.exp(ls)); return swapAt(mm, def, e.t, x, K, tOf, bOf, e.s0); }, cp) / e.mkt - 1) ** 2, 0), [Math.log(Math.max(a, 0.005)), Math.log(0.01)], 0.3, 200, 1e-12); aFit = Math.exp(r.x[0]); a = aFit; p = { ...p, a: aFit, sigmaGuess: Math.exp(r.x[1]) }; }
-  const sigma = p.sigma > 0 ? p.sigma : p.sigmaGuess > 0 ? Math.exp(golden(ls => err(Math.exp(ls)), Math.log(p.sigmaGuess) - 0.06, Math.log(p.sigmaGuess) + 0.06, 1e-6)) : Math.exp(golden(ls => err(Math.exp(ls)), Math.log(1e-4), Math.log(0.05), 1e-7));
+  /* a guess (from the unbumped book) narrows the search to ±6% for small bumps; when the fit lands on the edge of that window the move was
+     larger (a stress or VaR scenario), so the whole range is searched instead of returning the edge */
+  const fit = (lo, hi, tol) => brentMin(ls => err(Math.exp(ls)), lo, hi, tol);
+  let sigma = p.sigma > 0 ? p.sigma : NaN;
+  if (!(sigma > 0) && p.sigmaGuess > 0) { const lo = Math.log(p.sigmaGuess) - 0.06, hi = Math.log(p.sigmaGuess) + 0.06, ls = fit(lo, hi, 1e-6); if (ls - lo > 0.003 && hi - ls > 0.003) sigma = Math.exp(ls); }
+  if (!(sigma > 0)) sigma = Math.exp(fit(Math.log(1e-4), Math.log(0.05), 1e-7));
   const m = hw(mkt.disc, a, sigma); co.forEach(e => { e.model = model(sigma, e); });
+  /* book pricing: Crank–Nicolson PDE on the same Hull–White model, 2,401 space nodes and 150 steps a year. A trinomial tree's error
+     swings with where the strike falls between nodes (about ±$100 on a $20m 10NC2), and two-grid Richardson extrapolation is not reliable
+     either, because coarse-grid errors are not smooth across scenarios. Space resolution drives the error: on this grid the value is
+     within $10 of QuantLib's FdHullWhiteSwaptionEngine on a 3,200 × 2,400 grid and scenario P&L within $3 over 34 VaR days, in about
+     75 ms (pykit/var_check.py) */
+  if (p.method === 'pde' && root.MDL && RD.bermInputs) { const N0 = (p.notional || 1) * (p.long === false ? -1 : 1), mx = Math.max(...co.map(e => e.mkt));
+    try { const inp = RD.bermInputs(mkt, cube, { tOf, def, ex, co, K, cp, bOf, a, sigma }, null), hm = root.MDL.hwt(inp.P0, a, [], [sigma]), u = root.MDL.pdeBerm(hm, inp.pde, { nx: 2401, npy: 150 }).v;
+      if (isFinite(u)) return { pv: N0 * u, unit: u, sigma, a, co, maxEuro: N0 * mx, switchVal: N0 * (u - mx), ex, def, steps: 0, method: 'pde', model: m, K, cp, tOf, bOf }; } catch (e) { /* fall back to the tree */ } }
   /* tree */
   const tr = hwTree(mkt.disc, a, sigma, ex.map(e => e.t), p.steps || 64);
   const exStep = new Map(ex.map(e => [tr.step(e.t), e]));
@@ -296,7 +323,7 @@ function cmsLeg(mkt, cube, p) {
       flo = cap - swl + K * Pp; }
     const unit = p.leg === 'cap' ? cap : p.leg === 'floor' ? flo : swl - K * Pp; // 'swap' = receive CMS, pay fixed K
     const pv = N * acc * unit; tot += pv;
-    rows.push({ s: q.s, e: q.e, fix, Tf, acc, S0, ca, adj: S0 + ca, vol, pv, slope: mm });
+    rows.push({ s: q.s, e: q.e, fix, Tf, acc, S0, A0, Pp, ca, adj: S0 + ca, vol, pv, slope: mm, icpt: bb, L, sw: { start: s0, end: last.pay } });
   });
   return { pv: tot, rows, index: idx };
 }

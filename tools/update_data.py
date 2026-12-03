@@ -1,4 +1,4 @@
-# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official|basis|cftc
+# Refresh the site's data files from public official sources: python3 tools/update_data.py us|auctions|official|basis|cftc|eurhist|hist
 # Writes data/usfred_base.json or data/auct_base.json. Keeps the old file whenever a fetch comes back incomplete.
 import datetime as dt, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -72,4 +72,27 @@ def cftc():
     if len(new["contracts"]) < len(old.get("contracts", [])) * 0.6: sys.exit("CFTC fetch incomplete, keeping the old file: " + "; ".join(new.get("err") or [])[:300])
     save("data/cftc.json", new); print("cftc", new["asOf"], len(new["contracts"]), "contracts")
 
-{"us": us, "auctions": auctions, "official": official, "basis": basis, "cftc": cftc}[sys.argv[1]]()
+def eurhist():  # two years of euro area AAA par yields for the event playbook
+    o = fetch("eurhist.py", "")
+    if o.get("err") or len(o.get("rows", [])) < 200: sys.exit("ECB history incomplete, keeping the old file: " + "; ".join(o.get("err", []))[:300])
+    save("data/eur_aaa_hist.json", o); print("eurhist", len(o["rows"]), "days to", o["rows"][-1][0])
+
+def hist():  # long daily histories for VaR, stressed VaR and the playbook: data/hist_usd|eur|gbp|fx.json, appended each run
+    for k in ("usd", "eur", "gbp", "fx", "fix"):
+        if k == "gbp" and os.environ.get("RD_PUBLIC"):
+            continue   # Bank of England curve estimates: built on the laptop only, never on the public site
+        path = os.path.join(ROOT, f"data/hist_{k}.json")
+        args = [k] + (["--old", path] if os.path.exists(path) else [])
+        r = subprocess.run([sys.executable, os.path.join(HERE, "varhist.py")] + args, capture_output=True, text=True, timeout=1800)
+        if r.returncode:
+            print(f"hist {k}: varhist failed, keeping the old file: {r.stderr[-300:]}"); continue
+        o = json.loads(r.stdout)
+        old_n = 0
+        try: old_n = sum(len(s["rows"]) for s in json.load(open(path, encoding="utf-8"))["sets"].values())
+        except Exception: pass
+        n = sum(len(s["rows"]) for s in o.get("sets", {}).values())
+        if o.get("err") or not o.get("sets") or n < old_n:
+            print(f"hist {k}: fetch incomplete, keeping the old file: " + "; ".join(o.get("err") or [])[:300]); continue
+        save(f"data/hist_{k}.json", o); print("hist", k, n, "rows to", max(s["rows"][-1][0] for s in o["sets"].values()))
+
+{"us": us, "auctions": auctions, "official": official, "basis": basis, "cftc": cftc, "eurhist": eurhist, "hist": hist}[sys.argv[1]]()

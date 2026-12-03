@@ -7,7 +7,8 @@ const xInterp = (ts, vs, t) => { if (t <= ts[0]) return vs[0]; for (let i = 1; i
 const usdOf = c => (D.markets[c] && D.markets[c].fx) || 1;
 const isOpt = ty => { const o = R.OPTION_TYPES; return ty === 'cap' || (o instanceof Set ? o.has(ty) : Array.isArray(o) ? o.includes(ty) : !!(o && o[ty])); };
 function xLimits() { if (!RISK) return []; const L = R.limitCheck(RISK.rk, RISK.sc, SIMMR ? SIMMR.total : NaN, D.limits).map(r => ({ ...r }));
-  if (VARR && isFinite(VARR.var99)) L.push({ k: 'VaR 99%, 1 day', v: VARR.var99, lim: D.limits.var, use: VARR.var99 / D.limits.var, breach: VARR.var99 > D.limits.var }); return L; }
+  const vr = VARR && !VARR.error && isFinite(VARR.var99) ? VARR.var99 : D.varLog && D.varLog[D.val] ? D.varLog[D.val].var99 : NaN;
+  if (isFinite(vr)) L.push({ k: VARR && !VARR.error ? 'VaR 99%, 1 day' : 'VaR 99%, 1 day (last run)', v: vr, lim: D.limits.var, use: vr / D.limits.var, breach: vr > D.limits.var }); return L; }
 
 /* ---------- Limits and Hedging: their own pages, fed by the same full-revaluation risk run ---------- */
 M.limits = {
@@ -33,62 +34,14 @@ M.hedge = {
 };
 { const r0 = M.risk.render; M.risk.render = function () { r0.call(this); try { M.limits.paint(); } catch (e) { /* limits page not drawn yet */ } }; }
 
-/* ---------- VaR and ES: historical simulation of today's bucket deltas against real daily curve moves ---------- */
-let VARR = null;
-function xHistory(c) { // daily rate changes (bp) by tenor for one currency: US from the FRED feed, others from loaded history
-  if (c === 'USD' && typeof USF !== 'undefined' && USF.M && USF.M.g.d) { const g = USF.M.g.d, ids = ['DGS1MO', 'DGS3MO', 'DGS6MO', 'DGS1', 'DGS2', 'DGS3', 'DGS5', 'DGS7', 'DGS10', 'DGS20', 'DGS30'];
-    const ts = [1 / 12, 0.25, 0.5, 1, 2, 3, 5, 7, 10, 20, 30], rows = [];
-    g.d.forEach((d, k) => { const v = ids.map(i => (g.s[i] || [])[k]); if (v.every(x => x !== null && x !== undefined && isFinite(x))) rows.push([d, v]); });
-    return rows.length > 30 ? { ts, rows, src: 'US Treasury par yields from FRED, as a proxy for USD swap-curve moves' } : null; }
-  const t = D.hist && D.hist[c]; if (!t) return null; let h; try { h = R.parseHistory(t); } catch (e) { return null; }
-  const idx = h.cols.map((x, i) => [XT(x), i]).filter(([y]) => isFinite(y)).sort((a, b) => a[0] - b[0]); if (idx.length < 2) return null;
-  const rows = []; h.dates.forEach((d, k) => { const v = idx.map(([, i]) => h.X[k][i]); if (v.every(isFinite)) rows.push([E.fmtD(d), v]); });
-  return rows.length > 30 ? { ts: idx.map(([y]) => y), rows, src: 'your loaded rate history' } : null; }
-function xVaR(delta, opt = {}) { // delta: {ccy: [{label, dv01}]} → historical P&L in USD per day, stats, rolling backtest
-  const H = {}, used = [], skipped = [];
-  Object.entries(delta).forEach(([c, ds]) => { const h = xHistory(c), live = ds.filter(d => Math.abs(d.dv01) > 0.01); if (!live.length) return; if (!h) { skipped.push(c); return; } H[c] = h; used.push(c); });
-  if (!used.length) return { error: 'No rate history for the currencies in the book. USD uses the US live feed; load history for other currencies under Trading: Curve RV.', skipped };
-  const maps = used.map(c => { const m = new Map(H[c].rows.map(r => [r[0], r[1]])); return { c, m }; });
-  const dates = H[used[0]].rows.map(r => r[0]).filter(d => maps.every(x => x.m.has(d))), pnl = [], contrib = [];
-  for (let k = 1; k < dates.length; k++) { let p = 0; const parts = {};
-    used.forEach(c => { const a = H[c], m = maps.find(x => x.c === c).m, y0 = m.get(dates[k - 1]), y1 = m.get(dates[k]); let pc = 0;
-      delta[c].forEach(d => { const t = XT(d.label); if (!isFinite(t)) return; pc += d.dv01 * (xInterp(a.ts, y1, t) - xInterp(a.ts, y0, t)) * 100; });
-      parts[c] = pc / usdOf(c); p += parts[c]; });
-    pnl.push([dates[k], p]); contrib.push(parts); }
-  const unmapped = Object.entries(delta).flatMap(([c, ds]) => ds.filter(d => Math.abs(d.dv01) > 0.01 && !isFinite(XT(d.label))).map(d => `${c} ${d.curve} ${d.label}`));
-  const tail = (x) => { const s = x.slice().sort((a, b) => a - b), n = s.length, q = a => s[Math.max(0, Math.floor((1 - a) * n) - 1)], es = a => { const m = Math.max(1, Math.floor((1 - a) * n)); return s.slice(0, m).reduce((u, v) => u + v, 0) / m; };
-    return { var99: -q(0.99), var95: -q(0.95), es975: -es(0.975), n }; };
-  const W = opt.window || 500, look = pnl.slice(-W).map(r => r[1]), st = tail(look), mean = look.reduce((a, b) => a + b, 0) / look.length;
-  const sd = Math.sqrt(look.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, look.length - 1));
-  const ten = []; for (let k = 10; k < pnl.length; k++) ten.push(pnl.slice(k - 10, k).reduce((a, r) => a + r[1], 0)); const t10 = ten.length > 50 ? tail(ten.slice(-W)) : null;
-  const bt = [], BW = 250; for (let k = Math.max(BW, pnl.length - 250); k < pnl.length; k++) { const v = tail(pnl.slice(k - BW, k).map(r => r[1])).var99; bt.push({ d: pnl[k][0], p: pnl[k][1], v, ex: pnl[k][1] < -v }); }
-  const ex = bt.filter(b => b.ex).length, zone = ex <= 4 ? 'green' : ex <= 9 ? 'amber' : 'red';
-  const worst = pnl.map((r, i) => ({ d: r[0], p: r[1], parts: contrib[i] })).sort((a, b) => a.p - b.p).slice(0, 10);
-  return { used, skipped, unmapped, src: used.map(c => `${c}: ${H[c].src}`).join('; '), n: st.n, var99: st.var99, var95: st.var95, es975: st.es975, pvar99: 2.326 * sd, var99x10: t10 ? t10.var99 : st.var99 * Math.sqrt(10), es10: t10 ? t10.es975 : NaN, pnl, bt, ex, zone, worst, first: pnl.length ? pnl[0][0] : '', last: pnl.length ? pnl[pnl.length - 1][0] : '' }; }
-M.var = {
-  title: 'VaR and ES',
-  html: () => `<div class="head2"><div><h2>VaR and expected shortfall</h2><p class="lede">Historical simulation: today's bucketed deltas are replayed against every real daily move in the rate history, giving a distribution of one-day P&L in USD. The backtest re-estimates VaR each day from the previous 250 and counts the days that lost more (Basel traffic light: green up to 4 exceptions in 250 days, amber 5 to 9, red 10 or more).</p></div><div class="kpis" id="va-kpi"></div></div>
-  <div class="row"><button type="button" class="b" id="va-run">Run VaR</button>${fSel('va-w', 'Window', [['250', '1 year'], ['500', '2 years'], ['99999', 'All history']], '500')}<span id="va-prog" class="note"></span></div>
-  <h3 id="va-h">Daily P&L and the VaR it was measured against</h3><div class="fig" id="va-fig"></div><div class="legend" id="va-lg"></div>
-  <div class="two"><div><h3>Ten worst days in the history</h3><div class="scroll"><table class="stack" id="va-w10"></table></div></div><div><h3>Method</h3><div class="scroll"><table class="stack" id="va-m"></table></div><p class="note" id="va-n"></p></div></div>`,
-  init() { $('va-run').addEventListener('click', () => { RISK = RISK && RISK.key === riskKey() ? RISK : null; this.run(); }); $('va-w').addEventListener('change', () => this.run()); },
-  run() { needRisk(() => { VARR = xVaR(RISK.rk.delta, { window: +V('va-w') || 500 }); this.paint(); try { M.limits.paint(); } catch (e) { /* not drawn */ } }, 'va-prog'); },
-  paint() { const r = VARR; if (!r) return; if (r.error) { $('va-kpi').innerHTML = ''; $('va-n').textContent = r.error; $('va-fig').innerHTML = ''; return; }
-    $('va-kpi').innerHTML = [kpi('VaR 99%, 1 day', short(r.var99, 'USD'), 'm', `${r.n} days, ${esc(r.first)} to ${esc(r.last)}`), kpi('ES 97.5%, 1 day', short(r.es975, 'USD'), 'm', 'average loss beyond the 2.5% tail'),
-      kpi('VaR 99%, 10 days', short(r.var99x10, 'USD'), 'm', 'from overlapping 10-day moves'), kpi('Backtest exceptions', `${r.ex} of ${r.bt.length}`, r.zone === 'green' ? 'n' : r.zone === 'amber' ? 'w' : 'm', `${r.zone} zone`)].join('');
-    plot($('va-fig'), { label: 'Hypothetical daily P&L, USD', series: [{ pts: r.bt.map(b => [E.parseDate(b.d), -b.v]), c: 'var(--dn)', main: true }, { pts: r.bt.filter(b => !b.ex).map(b => [E.parseDate(b.d), b.p]), c: 'var(--pr)', dots: true }, { pts: r.bt.filter(b => b.ex).map(b => [E.parseDate(b.d), b.p]), c: 'var(--warn)', dots: true }],
-      xf: t => E.fmtD(t).slice(0, -5), yf: y => short(y, 'USD'), ml: 66 });
-    $('va-lg').innerHTML = `<span><i style="background:var(--pr)"></i>Daily P&L of today's book</span><span><i style="background:var(--warn)"></i>Exception: loss beyond VaR</span><span><i style="background:var(--dn)"></i>Minus VaR 99% from the prior 250 days</span>`;
-    table('va-w10', ['Date', 'P&L (USD)', 'By currency'], r.worst.map(w => [esc(w.d), `<span class="pm">${short(w.p, 'USD')}</span>`, esc(Object.entries(w.parts).map(([c, v]) => `${c} ${short(v, 'USD')}`).join(', '))]), 'stack');
-    table('va-m', ['Measure', 'Value'], [['VaR 95%, 1 day', short(r.var95, 'USD')], ['Parametric VaR 99% (normal, same history)', short(r.pvar99, 'USD')], ['ES 97.5%, 10 days', short(r.es10, 'USD')], ['Currencies covered', esc(r.used.join(', '))], ['Not covered (no history)', esc(r.skipped.join(', ') || 'none')]], 'stack');
-    $('va-n').textContent = `History: ${r.src}. Delta only: gamma and vega are not in this VaR (see Stress and scenarios for full revaluation).${r.unmapped.length ? ` Buckets without a tenor, left out: ${r.unmapped.slice(0, 6).join(', ')}${r.unmapped.length > 6 ? '…' : ''}.` : ''}`; }
-};
+/* VaR and ES: see dui_v.js (full revaluation across all currencies) */
 
 /* ---------- Fixings ---------- */
 M.fixings = {
   title: 'Fixings',
-  html: () => `<div class="head2"><div><h2>Fixings</h2><p class="lede">Published overnight and term fixings: SOFR, EFFR and the Fed's administered rates from the US live feed, and EURIBOR, SONIA, €STR and MIBOR from the nightly digest when it finds the official value.</p></div><div class="kpis" id="fz-kpi"></div></div>
-  <h3>US funding fixings (FRED)</h3><div class="scroll"><table class="stack" id="fz-us"></table></div><h3>Other fixings (nightly digest)</h3><div class="scroll"><table class="stack" id="fz-dg"></table></div><p class="note" id="fz-n"></p>`,
+  html: () => `<div class="head2"><div><h2>Fixings</h2><p class="lede">Published overnight and term fixings: SOFR, EFFR and the Fed's administered rates from the US live feed; the official SOFR, €STR and SONIA series the pricer uses for running periods; and EURIBOR and MIBOR from the nightly digest when it finds the official value.</p></div><div class="kpis" id="fz-kpi"></div></div>
+  <h3>US funding fixings (FRED)</h3><div class="scroll"><table class="stack" id="fz-us"></table></div>
+  <h3>Overnight fixings used in pricing</h3><div class="scroll"><table class="stack" id="fz-of"></table></div><p class="note" id="fz-on"></p><h3>Other fixings (nightly digest)</h3><div class="scroll"><table class="stack" id="fz-dg"></table></div><p class="note" id="fz-n"></p>`,
   init() {}, onMarket() {},
   run() { const ids = [['SOFR', 'SOFR'], ['SOFR30DAYAVG', 'SOFR 30-day average'], ['SOFR90DAYAVG', 'SOFR 90-day average'], ['EFFR', 'Effective fed funds'], ['OBFR', 'Overnight bank funding'], ['IORB', 'Interest on reserves'], ['RRPONTSYAWARD', 'ON RRP award rate'], ['DFEDTARU', 'Fed target, upper'], ['DFEDTARL', 'Fed target, lower']];
     const L = (id, b) => (typeof usLast === 'function' ? usLast('d', id, b) : null);
@@ -96,7 +49,13 @@ M.fixings = {
     const s = L('SOFR', 0), e = L('EFFR', 0); $('fz-kpi').innerHTML = [kpi('SOFR', s ? s.v.toFixed(2) + '%' : '—', '', s ? esc(s.d) : ''), kpi('EFFR', e ? e.v.toFixed(2) + '%' : '—', '', e ? esc(e.d) : ''), kpi('SOFR − EFFR', s && e ? ((s.v - e.v) * 100).toFixed(0) + ' bp' : '—', s && e && s.v > e.v ? 'w' : '')].join('');
     let f = null; try { f = feedNow(); } catch (x) { f = null; } const fx = (f && f.fixings) || [];
     table('fz-dg', ['Index', 'Currency', 'Rate', 'Date', 'Source'], fx.map(x => [esc(x.index), esc(x.ccy), isFinite(x.rate) ? (+x.rate).toFixed(3) + '%' : '—', esc(x.date || ''), linkTo(x.source, 'source')]), 'stack');
-    $('fz-n').textContent = fx.length ? '' : 'No digest fixings on file yet; they arrive with the nightly digest.'; }
+    $('fz-n').textContent = fx.length ? '' : 'No digest fixings on file yet; they arrive with the nightly digest.';
+    /* the overnight fixings the pricer uses for running periods: official files merged with anything you entered */
+    const ON = { USD: ['SOFR', 'Federal Reserve Bank of New York, via FRED', 'https://www.newyorkfed.org/markets/reference-rates/sofr'], EUR: ['€STR', 'European Central Bank', 'https://data.ecb.europa.eu/data/datasets/EST'],
+      GBP: ['SONIA', 'Bank of England', 'https://www.bankofengland.co.uk/markets/sonia-benchmark'], INR: ['MIBOR', 'FBIL (not downloaded: enter or load it yourself)', 'https://www.fbil.org.in/'] };
+    table('fz-of', ['Index', 'Latest', 'Date', 'Change', 'Days on file', 'Source'], Object.keys(D.markets).filter(c => ON[c]).map(c => { const m = ((D.fixings || {})[c] || {}).OIS || {}, ds = Object.keys(m).filter(d => d <= D.val).sort(), a = ds[ds.length - 1], b = ds[ds.length - 2];
+      return [esc(`${ON[c][0]} (${c})`), a ? (+m[a]).toFixed(c === 'GBP' ? 4 : 3) + '%' : '—', a ? esc(a) : '—', a && b ? `<span class="${m[a] - m[b] >= 0 ? 'pn' : 'pm'}">${((m[a] - m[b]) * 100).toFixed(1)} bp</span>` : '—', String(ds.length), linkTo(ON[c][2], ON[c][1]) || esc(ON[c][1])]; }), 'stack');
+    $('fz-on').textContent = `Running overnight-index periods use these published fixings; a missing day falls back to today's overnight quote and the trade notes say so. ${typeof FXS !== 'undefined' && FXS.at ? `Official file updated ${FXS.at.slice(0, 10)}.` : ''} SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and copyright the Governor and Company of the Bank of England. The trade marks “Bank of England” and “SONIA” are registered trade marks of the Bank of England.`; }
 };
 
 /* ---------- P&L history: one snapshot of the book per valuation date ---------- */
@@ -154,13 +113,14 @@ function xWhatIf() { let t; try { t = xFreeze(M.pricer.trade(false)); } catch (e
   needRisk(() => { const val = dval(); progress('wi-n', 0, 'Ticket risk…');
     runSteps(R.riskGen([t], D.markets, val, { fixings: D.fixings }), s => progress('wi-n', s.done / s.total, `Ticket risk: ${s.stage || ''}`), (rk1, err) => { progress('wi-n', null); if (err) { $('wi-n').textContent = err.message; return; }
       const bk = RISK.rk, cs = [...new Set([...bk.ccys, ...rk1.ccys])], sum = (rk, c) => (rk.delta[c] || []).reduce((a, d) => a + d.dv01, 0);
-      const comb = {}; cs.forEach(c => { const m = new Map(); [bk, rk1].forEach(rk => (rk.delta[c] || []).forEach(d => { const k = d.curve + '|' + d.label, o = m.get(k) || { curve: d.curve, label: d.label, dv01: 0 }; o.dv01 += d.dv01; m.set(k, o); })); comb[c] = [...m.values()]; });
+      const comb = {}; cs.forEach(c => { const m = new Map(); [bk, rk1].forEach(rk => (rk.delta[c] || []).forEach(d => { const k = d.curve + '|' + d.qi, o = m.get(k) || { curve: d.curve, label: d.label, qi: d.qi, dv01: 0 }; o.dv01 += d.dv01; m.set(k, o); })); comb[c] = [...m.values()]; });
       const big = dl => Math.max(0, ...Object.entries(dl).flatMap(([c, ds]) => (ds || []).map(d => Math.abs(d.dv01) / usdOf(c))));
       const net = rk => cs.reduce((a, c) => a + sum(rk, c) / usdOf(c), 0), vg = rk => cs.reduce((a, c) => a + ((rk.vega[c] && rk.vega[c].total) || 0) / usdOf(c), 0);
       const v0 = xVaR(bk.delta), v1 = xVaR(comb), L = D.limits, st = (v, l) => !isFinite(v) || !isFinite(l) ? '—' : Math.abs(v) > l ? '<span class="pill dn">breach</span>' : Math.abs(v) > 0.8 * l ? '<span class="pill wn">above 80%</span>' : '<span class="pill up">within</span>';
-      const rows = [['Net DV01', net(bk), net(rk1), net(bk) + net(rk1), L.dv01], ['Largest bucket', big(bk.delta), big(rk1.delta), big(comb), L.bucket], ['Vega', vg(bk), vg(rk1), vg(bk) + vg(rk1), L.vega], ['VaR 99%, 1 day', v0.var99, NaN, v1.var99, L.var]];
-      table('wi-t', ['Measure (USD)', 'Book now', 'This trade', 'Book after', 'Limit', 'After vs limit'], rows.map(([k, a, b, c2, l]) => [esc(k), short(a, 'USD'), short(b, 'USD'), short(c2, 'USD'), short(l, 'USD'), st(c2, l)]), 'stack');
-      $('wi-n').textContent = v1.error ? 'VaR needs rate history for the currencies involved.' : `VaR from ${v1.n} days of history.`; }); }, 'wi-n'); }
+      const draw = (a0, a1, lab, note) => { const rows = [['Net DV01', net(bk), net(rk1), net(bk) + net(rk1), L.dv01], ['Largest bucket', big(bk.delta), big(rk1.delta), big(comb), L.bucket], ['Vega', vg(bk), vg(rk1), vg(bk) + vg(rk1), L.vega], [lab, a0, NaN, a1, L.var]];
+        table('wi-t', ['Measure (USD)', 'Book now', 'This trade', 'Book after', 'Limit', 'After vs limit'], rows.map(([k, a, b, c2, l]) => [esc(k), short(a, 'USD'), short(b, 'USD'), short(c2, 'USD'), short(l, 'USD'), st(c2, l)]), 'stack'); $('wi-n').textContent = note; };
+      draw(v0.var99, v1.var99, 'VaR 99%, 1 day (delta only)', v1.error ? (v1.error.startsWith('Loading') ? 'Rate history is loading; press What-if again in a moment.' : 'VaR needs rate history for the currencies involved.') : `Delta-only VaR on the same ${v1.n} days as VaR and ES${VARR && VARR.full ? '; full revaluation of the ticket follows…' : '. Run VaR and ES first for the full-revaluation figure.'}`);
+      varWhatIf(t, r => draw(r.v0, r.v1, 'VaR 99%, 1 day (full revaluation)', r.err ? `Full revaluation unavailable: ${r.err}. Delta-only figures shown.` : `Full revaluation: the ticket repriced on the same ${r.n} days as today's VaR.`)); }); }, 'wi-n'); }
 
 /* the blotter: a payoff chart for every live trade */
 { const h0 = M.book.html, i0 = M.book.init;
@@ -180,7 +140,7 @@ M.report = {
   <div id="rp-body"><p class="note">Press Compute pack: it runs risk, VaR and stress on the live book.</p></div>`,
   init() { $('rp-go').addEventListener('click', () => this.go()); $('rp-pr').addEventListener('click', () => { try { window.print(); } catch (e) { /* print unavailable */ } }); },
   run() { if (RISK && RISK.key === riskKey()) this.paint(); },
-  go() { needRisk(() => { VARR = xVaR(RISK.rk.delta); this.paint(); }, 'rp-n'); },
+  go() { varFull('rp-n', () => this.paint()); },
   paint() { const rk = RISK.rk, sc = RISK.sc, ev = denv(), v = R.value(D.book, ev), live = liveBook(); let pv = 0; live.forEach(t => { const r = v.byId[t.id]; if (r && isFinite(r.pvUSD)) pv += r.pvUSD; });
     const L = xLimits(), br = L.filter(r => r.breach), dv = rk.ccys.map(c => [c, rk.delta[c].reduce((a, d) => a + d.dv01, 0)]);
     const top = rk.ccys.flatMap(c => rk.delta[c].map(d => ({ c, l: `${c} ${d.curve} ${d.label}`, u: d.dv01 / usdOf(c) }))).sort((a, b) => Math.abs(b.u) - Math.abs(a.u)).slice(0, 6);
@@ -203,15 +163,17 @@ M.report = {
 /* ---------- Model inventory ---------- */
 const XINV = [
   ['Multi-curve OIS bootstrap', 'Swaps, FRAs, futures, OIS', 'Piecewise discount and projection curves from par quotes; global rebuild on bumps', 'Exact refit of every quote', 'Repriced against QuantLib curves (tests t_curve, ql_curves.py)', 'Turn-of-year and meeting-date jumps only as quoted'],
-  ['Black and Bachelier with SABR', 'Caps, floors, European swaptions', 'Closed form on the forward; SABR smile per expiry and tenor', 'SABR fit to the vol cube', 'Against QuantLib Black, Bachelier and SABR (t_sabr)', 'Vol cube is illustrative until you load quotes'],
+  ['Black and Bachelier with SABR', 'Caps, floors, European swaptions', 'Closed form on the forward; SABR smile per expiry and tenor; compounded overnight caps with variance decaying to each period\'s last fixing date', 'SABR fit to the vol cube', 'Against QuantLib Black, Bachelier and SABR (t_sabr); SOFR caps against QuantLib\'s capped compounded overnight coupons, to the dollar', 'Vol cube is illustrative until you load quotes'],
+  ['Hull–White one factor, constant σ', 'Book Bermudan swaptions', 'Crank–Nicolson PDE, 2,401 nodes and 150 steps a year; σ fitted to co-terminal Europeans by Brent\'s method', 'Co-terminal European swaptions, exact curve fit', 'QuantLib FdHullWhiteSwaptionEngine within $10 on $893k; P&L on sampled VaR days within $5', 'One constant σ cannot match every co-terminal price'],
+  ['CMS by linear terminal swap rate', 'CMS swaps, caps and floors', 'Static replication over the SABR smile, 64-point Gauss–Legendre', 'Mean reversion per trade', 'Adaptive quadrature with QuantLib\'s SABR (cms_check.py); QuantLib LinearTsrPricer within 0.03% at a flat vol', 'A CMS fixing before today uses today\'s forward swap rate'],
   ['Hull–White one factor, σ(t)', 'Bermudan swaptions, callable notes', 'Crank–Nicolson PDE with Rannacher steps; Richardson two-grid error', 'Coterminal European swaptions, exact curve fit', 'PDE against closed form; QuantLib Gsr (models_check.py)', 'One factor: no decorrelation across the curve'],
   ['G2++ two factor', 'Bermudans, curve options', 'Hundsdorfer–Verwer ADI PDE; semi-analytic Europeans', 'Swaption grid with a correlation anchor', 'QuantLib FdG2 within 0.002% on test trades', 'Correlation pinned by the anchor when vols are flat'],
   ['BGM / LMM, shifted lognormal', 'Bermudans (LSM), CMS, exotics', 'Rebonato abcd vols, ρ∞/β correlation, predictor-corrector Monte Carlo', 'Swaption grid (relative RMS), coterminal scaling', 'Caplets exact; swaption formula within 1% of full-rank MC', 'Monte Carlo noise: see the reported standard error'],
   ['CMS spread options', 'Curve caps and floors', 'Gaussian copula of two CMS rates, quadrature', 'Correlation from history or desk mark', 'Quadrature against Monte Carlo', 'Correlation is a mark, not implied'],
   ['Svensson government curve', 'Bond RV, Treasury curve', 'Least-squares fit of par yields or bond prices', 'Daily fit', 'Self-consistency of fitted yields', 'Specials and on-the-run premia show as residuals'],
   ['XVA and SIMM', 'CVA, DVA, FVA, initial margin', 'Exposure simulation; ISDA SIMM delta and vega', 'CDS curves and CSA terms', 'Exposure profiles against analytic swaps', 'CDS spreads are illustrative placeholders'],
-  ['Historical VaR and ES', 'Whole book', 'Delta replay of real daily curve moves; rolling 250-day backtest', 'None', 'Basel traffic-light exceptions', 'Delta only; USD uses Treasury moves as a proxy'],
-  ['Factor scenarios', 'Whole book', 'Student-t factor Monte Carlo with quadratic P&L', 'PCA of history', 'Tail statistics against Gaussian', 'Factor model misses basis moves']];
+  ['Full-revaluation historical VaR and ES', 'Whole book, every currency with daily history', 'Each past day: every curve rebuilt from that day\'s moves and every trade repriced (one-day and overlapping ten-day); realized-vol proxy for implied vols; FX translation; stressed VaR on the worst 250 days since 2006', 'None (official histories: FRED, ECB, Bank of England)', 'QuantLib repricing of sampled days and numpy statistics (var_check.py); Basel traffic light, Kupiec and Christoffersen tests', 'USD and EUR swap curves follow government yields (no free swap history); implied-vol moves are proxied; INR needs a history you load'],
+  ['Factor scenarios', 'Whole book', 'Student-t factor Monte Carlo with quadratic P&L', 'PCA of history; cross-currency correlation measured on shared days', 'Tail statistics against Gaussian', 'Factor model misses basis moves']];
 M.inventory = {
   title: 'Model inventory',
   html: () => `<div class="head2"><div><h2>Model inventory</h2><p class="lede">Every pricing and risk model on the desk: what it prices, how, what it is calibrated to, how it was validated and where it is weak. Run the automated checks under Reports: Checks and export.</p></div><div class="kpis" id="in-kpi"></div></div><div class="scroll"><table class="stack" id="in-t"></table></div>`,

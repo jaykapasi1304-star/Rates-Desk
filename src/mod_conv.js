@@ -63,22 +63,23 @@ M.conventions = {
   }
 };
 
-/* ---------- boot: six sections, each with a short row of tabs ---------- */
+/* ---------- boot: sections in the order of a trader's day: what is happening, the market, why, what to do, doing it, managing it, closing the day ---------- */
 const LAB = ['curves', 'short-rates', 'bonds', 'forward-models', 'fx', 'caps', 'swaptions', 'credit', 'notes-vs-market', 'conventions'];
 const TABS = [...DESK, ...LAB];
 const SECTIONS = [
-  { id: 'dash', label: 'Dashboard', tabs: ['today', 'alerts'] },
-  { id: 'markets', label: 'Markets', tabs: ['desk', 'marks', 'vol', 'fixings', 'data'] },
-  { id: 'research', label: 'Research', tabs: ['rnote', 'rdos', 'rviews', 'rlib', 'rask', 'news', 'calendar', 'auctions'] },
-  { id: 'pricing', label: 'Pricing', tabs: ['pricer', 'models'] },
-  { id: 'trading', label: 'Trading', tabs: ['ws', 'orders', 'book', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'ideas', 'bt'] },
-  { id: 'risk', label: 'Risk', tabs: ['risk', 'var', 'scen', 'limits', 'hedge', 'xva'] },
-  { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh', 'costs', 'perf'] },
-  { id: 'ops', label: 'Operations', tabs: ['verify', 'confirm', 'settle'] },
-  { id: 'reports', label: 'Reports', tabs: ['eod', 'orv', 'report', 'inventory', 'audit', 'platform'] },
+  { id: 'dash', label: 'Dashboard', tabs: ['today', 'rnote', 'playbook', 'calendar', 'alerts'] },
+  { id: 'markets', label: 'Markets', tabs: ['desk', 'vol', 'fixings', 'auctions', 'marks', 'data'] },
   { id: 'uslive', label: 'US live', tabs: ['us', 'ustsy', 'usfund', 'usinfl'] },
+  { id: 'research', label: 'Research', tabs: ['rdos', 'news', 'rlib', 'rask'] },
+  { id: 'ideas', label: 'Ideas', tabs: ['ideas', 'signals', 'rv', 'volrv', 'carry', 'basis', 'policy', 'bt', 'rviews'] },
+  { id: 'pricing', label: 'Pricing', tabs: ['pricer', 'models'] },
+  { id: 'trading', label: 'Trading', tabs: ['ws', 'orders', 'book'] },
+  { id: 'risk', label: 'Risk', tabs: ['risk', 'var', 'scen', 'limits', 'hedge', 'xva'] },
+  { id: 'pnl', label: 'P&L', tabs: ['pnl', 'pnlh', 'perf', 'costs'] },
+  { id: 'ops', label: 'Operations', tabs: ['eod', 'verify', 'orv', 'confirm', 'settle'] },
+  { id: 'reports', label: 'Reports', tabs: ['report', 'inventory', 'audit', 'platform'] },
   { id: 'library', label: 'Library', tabs: ['bonds', 'caps', 'swaptions', 'short-rates', 'forward-models', 'credit', 'fx', '|Reference', 'curves', 'notes-vs-market', 'conventions'] }];
-const NAVT = { rnote: 'Morning note', rdos: 'Dossiers', rviews: 'Views and track record', rlib: 'Library', rask: 'Ask research', alerts: 'Alerts', orders: 'Orders and RFQs', perf: 'Fund performance', bt: 'Backtests', ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Positioning and supply', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'US market', ustsy: 'Treasury curve', usfund: 'Funding and liquidity', usinfl: 'Inflation and real yields', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
+const NAVT = { playbook: 'Event playbook', rnote: 'Morning note', rdos: 'Dossiers', rviews: 'Views and track record', rlib: 'Research library', rask: 'Ask research', alerts: 'Alerts', orders: 'Orders and RFQs', perf: 'Fund performance', bt: 'Backtests', ws: 'Workspace', verify: 'Verification', confirm: 'Confirmations', settle: 'Payments due', eod: 'End of day', orv: 'Independent revaluation', audit: 'Audit trail', today: 'Overview', desk: 'Curves', marks: 'Daily marks', vol: 'Vol surfaces', fixings: 'Fixings', calendar: 'Calendar', news: 'News', auctions: 'Positioning and supply', pricer: 'Trade ticket', models: 'Models', book: 'Blotter', signals: 'Signals', rv: 'Curve RV', volrv: 'Vol RV', carry: 'Carry and roll', basis: 'Futures basis', policy: 'Policy path', ideas: 'Trade ideas', risk: 'Sensitivities', var: 'VaR and ES', scen: 'Stress and scenarios', limits: 'Limits', hedge: 'Hedging', pnl: 'Daily P&L', pnlh: 'P&L history', costs: 'Costs and financing', report: 'Daily pack', inventory: 'Model inventory', us: 'US market', ustsy: 'Treasury curve', usfund: 'Funding and liquidity', usinfl: 'Inflation and real yields', data: 'Feeds and files', platform: 'Checks and export', xva: 'XVA and margin', bonds: 'Bond calculator', caps: 'Caps and floors', swaptions: 'Swaption models', 'short-rates': 'Short-rate models', 'forward-models': 'HJM and BGM', fx: 'FX and numéraire', curves: 'Textbook curves' };
 const PURPOSE = { bonds: 'Price a coupon bond from its yield, or the yield from its price, with its risk measures.', caps: 'Price a cap or floor caplet by caplet on the market\'s index, and read the implied volatility.',
   swaptions: 'Price a European payer or receiver swaption on the overnight or term index, with the annuity and implied volatility.', 'short-rates': 'Fit a mean-reverting short-rate model to rate history and simulate paths against the curve.',
   'forward-models': 'Simulate HJM, two-factor and BGM forward-rate models and check that they reprice today\'s curve.', credit: 'Compare the default probabilities priced in CDS with historical default rates.',

@@ -123,7 +123,7 @@ M.calendar = {
   /* average absolute daily move on past release days of each high-impact event against all days, from the pasted history (bp) */
   eventStats() { const f = this.f || feedNow(), out = [], seen = new Set();
     const dates = {}; [...FEED.days, f].forEach(d => (d.calendar || []).forEach(c => { if (c.importance !== 'high' || c.status !== 'released') return; const k = `${c.ccy}|${c.event}`; (dates[k] = dates[k] || new Set()).add(c.date); }));
-    Object.entries(dates).forEach(([k, s]) => { const [c, ev] = k.split('|'); if (s.size < 3 || seen.has(k)) return; seen.add(k); let H = null; try { H = D.hist && D.hist[c] ? R.parseHistory(D.hist[c]) : null; } catch (e) { H = null; } if (!H) return;
+    Object.entries(dates).forEach(([k, s]) => { const [c, ev] = k.split('|'); if (s.size < 3 || seen.has(k)) return; seen.add(k); let H = null; try { H = histText(c) ? R.parseHistory(histText(c)) : null; } catch (e) { H = null; } if (!H) return;
       const m = R.eventDayMoves(H, [...s], H.cols.filter(x => ['2Y', '10Y'].includes(x))); if (!m) return; const parts = Object.entries(m).filter(([, v]) => isFinite(v.on)).map(([col, v]) => `${col} ${v.on.toFixed(1)} bp against ${v.all.toFixed(1)} bp on an average day`); if (parts.length) out.push(`${c} ${ev} (${s.size} releases): ${parts.join(', ')}.`); });
     return out.length ? 'Typical moves on release days: ' + out.join(' ') : 'No release-day statistics yet: they need at least three archived releases of an event and rate history for its currency.'; }
 };

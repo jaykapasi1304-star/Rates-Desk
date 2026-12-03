@@ -17,7 +17,7 @@ function xPack() {
     try { const v = mk.vol, ei = v.expiries.map((e, i) => [e, i]).filter(([e]) => ['1M', '3M', '6M', '1Y', '2Y', '5Y'].includes(e)), tj = v.tenors.map((t, j) => [t, j]).filter(([t]) => ['1Y', '2Y', '5Y', '10Y', '30Y'].includes(t));
       o.swaptionAtmNormalVolBp = { illustrative: !!v.illustrative, expiries: ei.map(x => x[0]), tenors: tj.map(x => x[0]), grid: ei.map(([, i]) => tj.map(([, j]) => x2(v.atm[i][j], 0))) }; } catch (e) { /* none */ }
     try { if (FEED.latest) o.meetings = R.meetingGaps(ev, (FEED.latest.meetings || []).filter(m => m.ccy === c)).map(m => ({ bank: m.bank, date: m.date, curvePricesBp: x2(m.priced, 1), economistsBp: m.expectedBp, marketReportedBp: m.marketBp === undefined ? null : m.marketBp, gapBp: x2(m.gap, 1) })); } catch (e) { /* none */ }
-    o.hasRateHistory = !!(D.hist && D.hist[c]);
+    o.hasRateHistory = !!histText(c); o.rateHistory = histLabel(c);
     P.mk[c] = o; });
   try { const f = {}; ['SOFR', 'EFFR', 'ESTR', 'SONIA'].forEach(k => { const a = ofLast(k), b = ofLast(k, 5); if (a) f[k] = { date: a.d, pct: a.v, ch5dBp: b ? x2((a.v - b.v) * 100, 1) : null }; }); P.fixings = f; } catch (e) { /* none */ }
   try { if (typeof usLast === 'function') { const u = {}; [['DGS2', '2Y'], ['DGS5', '5Y'], ['DGS10', '10Y'], ['DGS30', '30Y']].forEach(([id, n]) => { const a = usLast('d', id, 0), w = usLast('d', id, 5), m = usLast('d', id, 21); if (a) u[n] = { date: a.d, pct: a.v, ch1wBp: w ? x2((a.v - w.v) * 100, 0) : null, ch1mBp: m ? x2((a.v - m.v) * 100, 0) : null }; }); P.usTreasuryYields = u; } } catch (e) { /* none */ }
@@ -40,6 +40,7 @@ function xPack() {
   try { const a = typeof auOfficial === 'function' ? auOfficial() : []; P.auctions = a.filter(x => x.d && Math.abs(xDays(x.d, D.val)) <= 7).slice(0, 12).map(x => ({ country: x.c, date: x.d, security: xCut(x.sec, 40), status: x.st, tenorY: x.tn, yieldPct: x.y === undefined ? null : x.y, bidToCover: x.btc === undefined ? null : x.btc, tailBp: x.tail === undefined ? null : x.tail })); } catch (e) { /* none */ }
   try { const b = bSummary(); if (b && b.contracts.length) P.treasuryFuturesBasis = b; } catch (e) { /* none */ }
   try { P.structures = xStdStructs(); } catch (e) { /* none */ }
+  try { if (typeof rsPackExtra === 'function') rsPackExtra(P); } catch (e) { P.notes.push('research agenda unavailable'); }
   return P;
 }
 function xStdStructs() { const list = {}; ['USD', 'EUR', 'GBP', 'INR'].filter(c => D.markets[c]).forEach(c => { const L = [];

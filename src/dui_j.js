@@ -193,7 +193,7 @@ M.eod = {
   <div class="steps" id="eo-s"></div>`,
   init() { $('eo-s').addEventListener('click', e => { const b = e.target.closest('button[data-a]'); if (!b) return; this.act(b.dataset.a, b.dataset.k); }); },
   act(a, k) { const w = jW(), note = id => (($(id) || {}).value || '').trim();
-    if (a === 'run') { needRisk(() => { VARR = xVaR(RISK.rk.delta); w.ran = jNow(); audit('eod risk run', D.val, `VaR ${isFinite(VARR.var99) ? Math.round(VARR.var99) : 'n/a'}`); dsave(); this.run(); }, 'eo-prog'); return; }
+    if (a === 'run') { varFull('eo-prog', () => { w.ran = jNow(); audit('eod risk run', D.val, `VaR ${VARR && isFinite(VARR.var99) ? Math.round(VARR.var99) : 'n/a'} (full revaluation)`); dsave(); this.run(); }); return; }
     if (a === 'acc') { if (!jNeed('pc', 'Accepting a price difference')) return; const n = note('ac-' + k); if (!n) { jToast('Say why the difference is acceptable.'); return; } w.acc[k] = { ts: jNow(), note: n }; audit('ipv accept', k, n); }
     if (a === 'ack') { if (!jNeed('risk', 'Acknowledging a breach')) return; const n = note('ak-' + k); if (!n) { jToast('Record the action agreed for this breach.'); return; } w.ack[k] = { ts: jNow(), note: n }; audit('breach acknowledged', k, n); }
     const st = this.state();

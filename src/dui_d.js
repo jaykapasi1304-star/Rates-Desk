@@ -1,9 +1,9 @@
 /* ---------- Rates Desk UI: buy-side fund layer — Carry & roll, Policy path, Relative value, Vol RV, Ideas ---------- */
 D.hist = D.hist || {}; D.ideas = D.ideas || []; D.views = D.views || {};
 const ccyName = c => `${D.markets[c].name} (${c})`;
-const histOf = c => { const t = D.hist[c]; if (!t) return null; try { return R.parseHistory(t); } catch (e) { return null; } };
+const histOf = c => { const t = histText(c); if (!t) return null; try { return R.parseHistory(t); } catch (e) { return null; } };
 let HA = {}; // cached history analytics per currency
-function hAnalytics(c) { const t = D.hist[c]; if (!t) return null; if (HA[c] && HA[c].t === t) return HA[c].a; try { const a = R.histAnalytics(R.parseHistory(t), { look: 252 }); HA[c] = { t, a }; return a; } catch (e) { HA[c] = { t, a: { error: e.message } }; return HA[c].a; } }
+function hAnalytics(c) { const t = histText(c); if (!t) return null; if (HA[c] && HA[c].t === t) return HA[c].a; try { const a = R.histAnalytics(R.parseHistory(t), { look: 252 }); HA[c] = { t, a }; return a; } catch (e) { HA[c] = { t, a: { error: e.message } }; return HA[c].a; } }
 const sBp = (x, d = 1) => isFinite(x) ? (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d) + ' bp' : '—';
 const cBp = (x, d = 1) => isFinite(x) ? `<span class="${sgnCls(x)}">${sBp(x, d)}</span>` : '—';
 

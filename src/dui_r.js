@@ -7,11 +7,11 @@ D.btRuns = D.btRuns || [];
 D.btCfg = Object.assign({ src: 'ust', expr: 'spread', a: '2Y', b: '10Y', c: '30Y', rule: 'mr', L: 63, E: 2, X: 0.5, S: 3.5, H: 42, MA: 50, thr: 2, cost: 0.25, dv01: 10000 }, D.btCfg || {});
 const BTLEGS = { outright: 1, spread: 2, fly: 4 };
 function btSources() { const out = []; if (USF.M && USF.M.g && USF.M.g.d && USF.M.g.d.d.length) out.push(['ust', 'US Treasury yields (FRED, daily)']);
-  Object.keys(D.hist || {}).forEach(c => { try { R.parseHistory(D.hist[c]); out.push(['h:' + c, `${c} swap rates (your pasted history)`]); } catch (e) { /* unreadable */ } }); return out; }
+  Object.keys(D.markets).forEach(c => { const t = histText(c); if (!t) return; try { R.parseHistory(t); out.push(['h:' + c, `${c} rates: ${histLabel(c)}`]); } catch (e) { /* unreadable */ } }); return out; }
 function btData(src) { // { dates: [iso], cols: [label], get(label) → [% or null] }
   if (src === 'ust') { const g = USF.M && USF.M.g && USF.M.g.d; if (!g) return null; const have = UST.filter(([id]) => (g.s[id] || []).some(v => v !== null && v !== undefined));
     return { dates: g.d, cols: have.map(x => x[1]), get: l => { const u = have.find(x => x[1] === l); return u ? g.s[u[0]].map(v => v === undefined ? null : v) : null; } }; }
-  const c = src.slice(2); let h; try { h = R.parseHistory(D.hist[c]); } catch (e) { return null; }
+  const c = src.slice(2); let h; try { h = R.parseHistory(histText(c)); } catch (e) { return null; }
   return { dates: h.dates.map(d => E.iso(d)), cols: h.cols, get: l => { const j = h.cols.indexOf(l); return j < 0 ? null : h.X.map(r => isFinite(r[j]) ? r[j] : null); } }; }
 function btExpr(data, expr, a, b, c) { const A = data.get(a), B = expr === 'outright' ? null : data.get(b), Cc = expr === 'fly' ? data.get(c) : null; if (!A || (expr !== 'outright' && !B) || (expr === 'fly' && !Cc)) return [];
   const out = []; data.dates.forEach((d, k) => { const x = A[k], y = B ? B[k] : 0, z = Cc ? Cc[k] : 0; if (x === null || (B && y === null) || (Cc && z === null)) return;

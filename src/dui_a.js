@@ -53,7 +53,7 @@ function applyHol() { R.setExtraHolidays('INMU', (D.hol.INMU || []).filter(x => 
 function denv() { const key = JSON.stringify([D.val, D.markets, D.hol, D.fixings]); if (key !== DEVKEY) { applyHol(); DEV = R.env(D.markets, dval(), { fixings: D.fixings }); DEVKEY = key; } return DEV; }
 const FUND = ['carry', 'basis', 'policy', 'rv', 'volrv', 'ideas'];
 const MKTS = ['calendar', 'news', 'auctions', 'data'];
-const DESK = ['today', 'alerts', 'rnote', 'rdos', 'rviews', 'rlib', 'rask', 'ws', 'orders', 'perf', 'bt', 'verify', 'confirm', 'settle', 'eod', 'orv', 'audit', 'marks', 'costs', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl'];
+const DESK = ['today', 'alerts', 'playbook', 'rnote', 'rdos', 'rviews', 'rlib', 'rask', 'ws', 'orders', 'perf', 'bt', 'verify', 'confirm', 'settle', 'eod', 'orv', 'audit', 'marks', 'costs', 'desk', 'vol', 'fixings', 'models', 'pricer', 'book', 'risk', 'var', 'scen', 'limits', 'hedge', 'pnl', 'pnlh', 'xva', 'report', 'inventory', ...MKTS, ...FUND, 'signals', 'platform', 'us', 'ustsy', 'usfund', 'usinfl'];
 function changed(what) { DEVKEY = ''; RISK = null; SCN = null; XV = {}; SIMMR = null; labResync(); dsave(); DESK.forEach(k => dirty.add(k)); try { renderHeader(); } catch (e) { /* header not ready */ } if (what !== 'quiet') runMod(ACTIVE); }
 const ccyOf = id => D.markets[id] ? id : 'USD';
 const fmtM = (x, ccy, dec = 0) => money(x, ccy, dec);

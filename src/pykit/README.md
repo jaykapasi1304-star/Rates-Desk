@@ -1,6 +1,6 @@
 # Python kit
 
-Three scripts for your laptop. They run in Anaconda on Windows. Only `validate.py` needs QuantLib; the two download scripts use Python's standard library.
+Six scripts for your laptop. They run in Anaconda on Windows. The checks need QuantLib (and `var_check.py` and `cms_check.py` need numpy and scipy, which Anaconda has); the two download scripts use Python's standard library.
 
 | Script | What it does | When |
 |---|---|---|
@@ -8,6 +8,8 @@ Three scripts for your laptop. They run in Anaconda on Windows. Only `validate.p
 | `fetch_market.py` | Downloads fixings, government curves and US auctions from free official sources into one file for the Desk | Every evening |
 | `fetch_history.py` | Downloads years of US Treasury yields, and SOFR if asked, for Relative value and Vol RV | Now and then |
 | `models_check.py` | Re-prices the Models tab's calibrations and model prices in QuantLib and numpy, with as many simulation paths as you allow | After the models calibrate |
+| `var_check.py` | Checks the full-revaluation VaR three ways: rebuilds the day-by-day curve shifts from the history files, reprices each sampled day in QuantLib, and recomputes VaR and ES with numpy | After a VaR run you want to rely on |
+| `cms_check.py` | Prices the CMS cap again by static replication with QuantLib's SABR and adaptive integration | After changing CMS trades or the vol cube |
 
 Inputs live in `samples`. Everything the scripts write goes to `output`.
 
@@ -17,7 +19,7 @@ Inputs live in `samples`. Everything the scripts write goes to `output`.
 2. Open **Anaconda Prompt** from the Start menu. The plain Command Prompt may not find Anaconda's Python.
 3. Type `pip show QuantLib`. If it says "not found", type `pip install QuantLib`.
 4. Type `cd %USERPROFILE%\Documents\RatesDesk\python`.
-5. Type `python validate.py`. It should end with "Largest trade difference: 0.017 bp of notional".
+5. Type `python validate.py`. It should end with "Largest trade difference: 0.004 bp of notional".
    - Then type `python validate.py conventions_export.json`. It should end with "0.000 bp of notional".
 6. Check your own book:
    - On the Desk, open **Market data → Checks and export**. Click **Create export**, then **Copy to clipboard**.
@@ -82,11 +84,11 @@ Results are also saved to `output\models_report.csv`.
 
 ## What the check covers
 
-Last run on 2 Dec 2026 with QuantLib 1.44:
+Last run on 3 Dec 2026 with QuantLib 1.44:
 
 - Every curve agrees within 6e-13 in discount factors: SOFR, €STR, EURIBOR 1M, 3M and 6M, SONIA and MIBOR, plus the Treasury, Bund and gilt curves.
 - Seasoned OIS and EURIBOR swaps, the European swaption, the SOFR future and the Treasury bond agree to the dollar.
-- The 10NC2 Bermudan agrees within $34 on $893k.
+- The 10NC2 Bermudan agrees within $9 on $893k (QuantLib finite differences, 1,600 × 1,200 grid).
 - `conventions_export.json` holds 30 trades that use the 2021 ISDA Definitions conventions on the Pricer. All 30 agree within 0.00002 of a currency unit. They cover:
   - compounding and averaging with lookback, observation period shift and lockout;
   - leg overrides (period, day count, payment delay, business day convention);
@@ -99,13 +101,20 @@ Last run on 2 Dec 2026 with QuantLib 1.44:
   - Par Yield Curve swaptions, against the cash-annuity formula. The Desk adds a convexity term on top, which QuantLib has no engine for.
 - QuantLib counts lockout days differently: a lockout of L days in the Definitions is `lockoutDays = L - 1` in QuantLib. The kit converts it for you.
 - EURIBOR 1M and 3M are rebuilt with QuantLib's FRA and swap helpers. They are derived from €STR, EURIBOR 6M and the fixings, not quoted.
-- Not covered yet: caps on compounded rates, and CMS. The Desk checks those itself, under **Market data → Checks and export → Live self-checks**.
+- Caps on compounded SOFR: QuantLib's capped overnight coupons with its Black compounding pricer agree to the dollar (both decay the variance to the last fixing date of each period).
+- The CMS cap: `cms_check.py` reprices every caplet with QuantLib's SABR smile and adaptive integration and agrees to a hundredth of a cent; with a flat vol, QuantLib's LinearTsrPricer agrees within $28 on $109k (QuantLib's OIS swap index pays without the two-day lag).
+- The Bermudan is priced by a Crank–Nicolson PDE (2,401 nodes, 150 steps a year): within $10 of QuantLib's finite-difference engine on a 3,200 × 2,400 grid.
+
+## 5. After a VaR run: VaR check (about 5 minutes)
+
+1. On **Risk → VaR and ES**, run VaR, then press **Check file for Python**. Save the file into `samples`.
+2. Type `python var_check.py samples\rates-desk-varcheck-2026-11-30.json ..\data` (the second argument is the site's `data` folder, for the history files).
+3. Read the three lines. On 3 Dec 2026, on the sample book over 34 sampled days of 500: the rebuilt shifts matched to 2e-15 bp; QuantLib's change in value matched the Desk's to the cent for every swap, the swaption, the SOFR cap, the future and the bond, and within $5 for the Bermudan on moves up to $274k; VaR and ES matched to the cent. CMS is covered by `cms_check.py`.
 
 ## Next on the Python side
 
-- Historical VaR and expected shortfall from the downloaded history.
 - ORE (Open Source Risk Engine, built on QuantLib) as a second check of XVA and SIMM.
-- MIBOR OIS history from FBIL, which has no public API.
+- MIBOR OIS history: FBIL has no public download the kit may use, and does not allow commercial use of its website data without written permission. Download it yourself for your own use and load it on VaR and ES.
 
 ## Licences and data
 

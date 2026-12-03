@@ -18,7 +18,8 @@ jobs:
           python-version: '3.12'
       - name: Fetch official data
         run: |
-          for m in us auctions official basis cftc; do python tools/update_data.py $m || echo "$m failed"; done
+          for m in us auctions official basis cftc eurhist; do python tools/update_data.py $m || echo "$m failed"; done
+          RD_PUBLIC=1 python tools/update_data.py hist || echo "hist failed"
       - name: Commit
         run: |
           git config user.name "Rates Desk data"

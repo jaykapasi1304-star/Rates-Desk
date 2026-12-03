@@ -106,15 +106,36 @@ const LABEL = s => { const t = String(s).trim().toUpperCase().replace(/^DGS/, ''
   let m = /^(\d+(?:\.\d+)?)(MO|M|MONTH|MONTHS)$/.exec(t); if (m) return Math.round(+m[1]) + 'M';
   m = /^(\d+)(YR|Y|YEAR|YEARS)$/.exec(t); if (m) return m[1] + 'Y';
   if (/^\d+MO$/.test(t)) return t.replace('MO', 'M'); if (/^\d+$/.test(t)) return t + 'Y'; return t; };
+/* history text: wide (Date, 1M, 3M, …) or long (Date, Tenor, Rate — e.g. a benchmark administrator's export, one row per tenor).
+   Dates: YYYY-MM-DD, DD-Mon-YYYY, YYYYMMDD, or numeric day/month/year with the order read from the file itself
+   (a first number above 12 anywhere means day first, a second number above 12 means month first; US order if it never says). */
+const HMON = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+function histDateFn(cells) { let dmy = null; for (const c of cells) { const m = /^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{4})$/.exec(String(c).trim()); if (!m) continue; if (+m[1] > 12) { dmy = true; break; } if (+m[2] > 12) { dmy = false; break; } }
+  return s => { s = String(s).trim().replace(/^"|"$/g, ''); let d = parseDate(s); if (isFinite(d)) return d;
+    let m = /^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{4})$/.exec(s); if (m) return dmy ? E.ymd(+m[3], +m[2], +m[1]) : E.ymd(+m[3], +m[1], +m[2]);
+    m = /^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s,]+(\d{2,4})$/.exec(s); if (m && HMON[m[2].toUpperCase()]) { let y = +m[3]; if (y < 100) y += 2000; return E.ymd(y, HMON[m[2].toUpperCase()], +m[1]); }
+    m = /^(\d{4})(\d{2})(\d{2})$/.exec(s); if (m) return E.ymd(+m[1], +m[2], +m[3]);
+    return NaN; }; }
+const HTEN = s => { const t = String(s).trim().toUpperCase().replace(/\s+/g, ''); if (/^(ON|O\/N|OVERNIGHT|1D|1DAY)$/.test(t)) return 'ON';
+  const m = /^(\d+)(D|DAY|DAYS|W|WK|WEEK|WEEKS)$/.exec(t); if (m) return m[1] + (m[2][0] === 'D' ? 'D' : 'W'); return LABEL(t); };
+const isTen = s => /^(ON|\d+[DWMY])$/.test(HTEN(s));
 function parseHistory(text) {
   const lines = String(text).split(/\r?\n/).map(l => l.trim()).filter(Boolean); if (lines.length < 3) throw new Error('need a header line and at least two rows');
-  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',', head = lines[0].split(sep).map(x => x.replace(/^"|"$/g, ''));
-  const cols = head.slice(1).map(LABEL), rows = [];
-  for (const l of lines.slice(1)) { const p = l.split(sep).map(x => x.replace(/^"|"$/g, '').trim()); let d = parseDate(p[0]);
-    if (!isFinite(d)) { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(p[0]); if (m) d = E.ymd(+m[3], +m[1], +m[2]); }
-    if (!isFinite(d)) continue; rows.push([d, ...p.slice(1).map(x => x === '' || x === '.' || /N\/?A/i.test(x) ? NaN : parseFloat(x))]); }
+  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',', split = l => l.split(sep).map(x => x.replace(/^"|"$/g, '').trim()), head = split(lines[0]);
+  const body = lines.slice(1).map(split), dOf = histDateFn(body.map(p => p[0])), num = x => (x === '' || x === '.' || /N\/?A/i.test(x) ? NaN : parseFloat(String(x).replace(/%$/, '')));
+  const ti = head.findIndex(h => /^(tenor|period|maturity|term|tenorname)$/i.test(h)), di = Math.max(0, head.findIndex(h => /date/i.test(h)));
+  if (ti > 0 || (head.length === 3 && body.length && isTen(body[0][1]))) { // long format: pivot to one row per date
+    const t = ti > 0 ? ti : 1, ri = head.findIndex((h, i) => i !== t && i !== di && /(rate|yield|value|%)/i.test(h)), r = ri >= 0 ? ri : [0, 1, 2].find(i => i !== t && i !== di);
+    const by = new Map(), labs = new Set();
+    for (const p of body) { const d = dOf(p[di]), lab = HTEN(p[t] || ''), v = num(p[r] ?? ''); if (!isFinite(d) || !isTen(lab) || !isFinite(v)) continue; labs.add(lab); if (!by.has(d)) by.set(d, {}); by.get(d)[lab] = v; }
+    const yrs = l => (l === 'ON' ? 1 / 365 : (m => +m[1] / { D: 365, W: 52, M: 12, Y: 1 }[m[2]])(/^(\d+)([DWMY])$/.exec(l)));
+    const cols = [...labs].sort((a, b) => yrs(a) - yrs(b)), dates = [...by.keys()].sort((a, b) => a - b);
+    if (dates.length < 3) throw new Error('could not read the dates, tenors and rates in the file');
+    return { cols, dates, X: dates.map(d => cols.map(c => (c in by.get(d) ? by.get(d)[c] : NaN))) }; }
+  const cols = head.slice(1).map(HTEN), rows = [];
+  for (const p of body) { const d = dOf(p[0]); if (!isFinite(d)) continue; rows.push([d, ...p.slice(1).map(num)]); }
   rows.sort((a, b) => a[0] - b[0]);
-  if (rows.length < 3) throw new Error('could not read dates; use YYYY-MM-DD or MM/DD/YYYY');
+  if (rows.length < 3) throw new Error('could not read dates; use YYYY-MM-DD, DD-Mon-YYYY or DD/MM/YYYY');
   return { cols, dates: rows.map(r => r[0]), X: rows.map(r => r.slice(1)) }; }
 function halfLife(x) { const y = x.slice(1), z = x.slice(0, -1), mz = mean(z), my = mean(y); let sxy = 0, sxx = 0; for (let i = 0; i < y.length; i++) { sxy += (z[i] - mz) * (y[i] - my); sxx += (z[i] - mz) ** 2; } const b = sxy / sxx; return b > 0 && b < 1 ? -Math.log(2) / Math.log(b) : Infinity; }
 function seriesStats(x, look) { const v = x.filter(isFinite), w = v.slice(-look), now = v[v.length - 1], m = mean(w), s = sd(w);

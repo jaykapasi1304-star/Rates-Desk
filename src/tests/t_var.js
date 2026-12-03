@@ -1,0 +1,17 @@
+global.RL=require('../engine.js'); for (const f of ['rd_core','rd_data','rd_vol','rd_book','rd_xva','rd_fund','rd_life','rd_feed','rd_model','rd_var']) require('../'+f+'.js'); const RD=global.RD, fs=require('fs');
+const book=RD.SAMPLE.book.map(t=>({...t,tradeDate:RD.SAMPLE.tradeDate}));
+const mk=JSON.parse(JSON.stringify(RD.PRESETS)); const val=RL.parseDate(RD.VAL0);
+const ld=k=>JSON.parse(fs.readFileSync('../data/hist_'+k+'.json','utf8'));
+const H={USD:ld('usd').sets, EUR:ld('eur').sets, GBP:ld('gbp').sets, FX:ld('fx').sets};
+const ccys=[...new Set(book.map(t=>t.ccy))];
+let t0=Date.now(); const A=RD.varAlign(H,ccys); console.log('align ms',Date.now()-t0,'dates',A.dates.length,A.dates[0],A.end,'covered',A.covered,'missing',A.missing);
+const map=RD.varMap(A,mk,val,ccys); console.log(Object.entries(map).map(([c,cv])=>c+': '+cv.map(x=>x.id+'<'+x.prim+(x.sec?'/'+x.sec:'')+(x.proxy?' proxy':'')).join(', ')).join(' | '));
+const W=+(process.argv[2]||60), n=A.dates.length, idx=[]; for(let i=n-W;i<n;i++) idx.push(i);
+t0=Date.now(); const sc=RD.varScen(A,map,idx,1,{}); console.log('scen ms',Date.now()-t0, sc.length, sc[sc.length-1].d, JSON.stringify(sc[sc.length-1].vol), JSON.stringify(sc[sc.length-1].fxr));
+const base=RD.value(book,RD.env(mk,val,{})), pv0=Object.fromEntries(base.rows.map(r=>[r.id,r.pv])), sig={}; base.rows.forEach(r=>{ if(r.sigma) sig[r.id]=r.sigma; });
+t0=Date.now(); const res=RD.varRun({book,markets:mk,val,fixings:{},ccys,sig,scen:sc,volOn:true}); const ms=Date.now()-t0; console.log('reval ms total',ms,'per scen',(ms/sc.length).toFixed(1));
+const P=sc.map((s,k)=>RD.varPnl(book,mk,pv0,s,res[k],{fxOn:true}));
+const tot=P.map(p=>p.tot); console.log('VaR99',RD.varTail(tot,0.99),'ES975',RD.varTail(tot,0.975));
+const cls=['rates','vol','fx'].map(k=>k+' '+(P.reduce((a,p)=>a+Math.abs(p.cls[k]),0)/P.length).toFixed(0)); console.log('mean |class|',cls.join(' | '));
+const worst=P.map((p,k)=>[sc[k].d,p.tot,p.ccy]).sort((a,b)=>a[1]-b[1]).slice(0,3); console.log(JSON.stringify(worst));
+fs.writeFileSync('/tmp/t_var_out.json',JSON.stringify({sc:sc.map(s=>({d:s.d,S:Object.fromEntries(Object.entries(s.S).map(([c,o])=>[c,Object.fromEntries(Object.entries(o).map(([k,a])=>[k,Array.from(a)]))])),vol:s.vol,fxr:s.fxr})),res,pv0}));

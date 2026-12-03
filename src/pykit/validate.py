@@ -564,8 +564,8 @@ def price_trade(mkobj, export, t, browser):
                     ex_dates.append(e)
         model = ql.HullWhite(mkobj.disc, browser["a"], browser["sigma"])
         opt = ql.Swaption(sw, ql.BermudanExercise(ex_dates))
-        opt.setPricingEngine(ql.FdHullWhiteSwaptionEngine(model, 400, 400))
-        return long_ * opt.NPV(), f"Hull-White FD at the browser's sigma {browser['sigma'] * 1e4:.1f} bp, a {browser['a'] * 100:.2f}%"
+        opt.setPricingEngine(ql.FdHullWhiteSwaptionEngine(model, 1600, 1200))   # fine grid: converged to a few dollars on 10M+
+        return long_ * opt.NPV(), f"Hull-White FD (1600 x 1200) at the browser's sigma {browser['sigma'] * 1e4:.1f} bp, a {browser['a'] * 100:.2f}%"
     if typ == "fut":
         fs = mk["fut"]
         s, e = contract_dates(t["contract"], val, fs["months"])
@@ -591,7 +591,83 @@ def price_trade(mkobj, export, t, browser):
             h = ql.YieldTermStructureHandle(ql.ZeroSpreadedTermStructure(h, ql.QuoteHandle(ql.SimpleQuote(t["zBp"] / 1e4)), ql.Continuous, ql.Annual, ql.Actual365Fixed()))
         bond.setPricingEngine(ql.DiscountingBondEngine(h))
         return bond.NPV() * t["face"] / 100, f"clean {bond.cleanPrice():.4f}"
-    return None, "not covered by this kit yet (browser-only: caps on compounded rates, CMS)"
+    if typ == "cap":
+        return price_cap(mkobj, export, t)
+    if typ == "cms":
+        return price_cms(mkobj, export, t, browser)
+    return None, f"not covered by this kit yet ({typ})"
+
+
+def price_cap(mkobj, export, t):
+    """Cap or floor on the overnight rate compounded in arrears: QuantLib's CappedFlooredOvernightIndexedCoupon priced by
+    BlackCompoundingOvernightIndexedCouponPricer at the trade's flat normal vol (variance decaying over the accrual period,
+    Lyashenko and Mercurio), each caplet discounted from its payment date."""
+    mk, cal, val = mkobj.mk, mkobj.cal, mkobj.val
+    td, spot, start, idx, _ = resolve(mkobj, t)
+    if idx != "OIS":
+        return None, "caps on term rates: not covered by this kit yet"
+    o, fm = mk["ois"], int(t.get("freqMonths") or 3)
+    add_fixings(mkobj, export, start, "OIS")
+    vol = ql.ConstantOptionletVolatility(val, cal, ql.Following, float(t.get("volBp") or 100) / 1e4, ql.Actual365Fixed(), ql.Normal)
+    pricer = ql.BlackCompoundingOvernightIndexedCouponPricer(ql.OptionletVolatilityStructureHandle(vol))
+    under = ql.CompoundingOvernightIndexedCouponPricer()
+    sched = ql.Schedule(start, start + period(t["tenor"]), ql.Period(fm, ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing,
+                        ql.DateGeneration.Backward, False)
+    K, N, sg = t["K"] / 100, float(t["notional"]), (1 if t.get("long", True) is not False else -1)
+    pv, n = 0.0, 0
+    for i in range(len(sched) - 1):
+        s, e = sched[i], sched[i + 1]
+        pay = cal.advance(e, o["payLag"], ql.Days)
+        if pay <= val:
+            continue
+        c = ql.OvernightIndexedCoupon(pay, N, s, e, mkobj.on_index, 1.0, 0.0, ql.Date(), ql.Date(), DC[o["dc"]])
+        c.setPricer(under)
+        cf = ql.CappedFlooredOvernightIndexedCoupon(c, K if t.get("isCap", True) else ql.nullDouble(), ql.nullDouble() if t.get("isCap", True) else K, True)
+        cf.setPricer(pricer)
+        pv += cf.amount() * mkobj.disc.discount(pay) * (1 if t.get("isCap", True) else -1)
+        n += 1
+    return sg * pv, f"QuantLib capped compounded overnight coupons, {n} caplets at {float(t.get('volBp') or 100):.0f} bp normal"
+
+
+def price_cms(mkobj, export, t, browser):
+    """CMS cap, floor or swaplet by linear terminal swap rate replication: QuantLib's LinearTsrPricer at the browser's mean
+    reversion. QuantLib needs a smile it can query; the desk's SABR cube is not rebuilt here, so the trade is repriced at a flat
+    normal vol taken from the browser (volBp in a flat-vol export) and compared only when the export says the cube is flat."""
+    if not browser.get("flatVolBp"):
+        return None, "CMS: compared in cms_check.py (flat-vol export) and by replication of the desk's own smile"
+    mk, cal, val = mkobj.mk, mkobj.cal, mkobj.val
+    o = mk["ois"]
+    td, spot, start, idx, spot_lag = resolve(mkobj, t)
+    # QuantLib's OIS swap index: annual fixed leg on the overnight index's day count (ACT/360 for SOFR), as the desk's USD conventions
+    swap_index = ql.OvernightIndexedSwapIndex("CMS", period(t["cmsTenor"]), spot_lag, CCY[mk["ccy"]], mkobj.on_index)
+    vol = ql.ConstantSwaptionVolatility(val, cal, ql.Following, browser["flatVolBp"] / 1e4, ql.Actual365Fixed(), ql.Normal)
+    st = ql.LinearTsrPricerSettings()   # caplet and floorlet integrals start at the strike, so the lower rate bound does not enter
+    pricer = ql.LinearTsrPricer(ql.SwaptionVolatilityStructureHandle(vol), ql.QuoteHandle(ql.SimpleQuote(float(t.get("a", 0.03)))), mkobj.disc, st)
+    sched = ql.Schedule(start, start + period(t["tenor"]), ql.Period(int(t.get("freqMonths") or 12), ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing,
+                        ql.DateGeneration.Backward, False)
+    K, N, sg, leg = t["K"] / 100, float(t["notional"]), (1 if t.get("long", True) is not False else -1), t.get("leg", "cap")
+    pv = 0.0
+    for i in range(len(sched) - 1):
+        s, e = sched[i], sched[i + 1]
+        if e <= val:
+            continue
+        cap = K if leg == "cap" else ql.nullDouble()
+        flo = K if leg == "floor" else ql.nullDouble()
+        fx = cal.advance(s, -spot_lag, ql.Days)
+        if fx < val:   # a past CMS fixing: the desk uses today's forward swap rate as the proxy, so the check does too
+            try:
+                swap_index.addFixing(fx, swap_index.fixing(val), True)
+            except RuntimeError:
+                pass
+        c = ql.CappedFlooredCmsCoupon(e, N, s, e, spot_lag, swap_index, 1.0, 0.0, cap, flo, ql.Date(), ql.Date(), DC[o["dc"]])
+        c.setPricer(pricer)
+        pv += (c.amount() * mkobj.disc.discount(e) if leg == "swap" else 0)
+        if leg in ("cap", "floor"):
+            plain = ql.CmsCoupon(e, N, s, e, spot_lag, swap_index, 1.0, 0.0, ql.Date(), ql.Date(), DC[o["dc"]])
+            plain.setPricer(pricer)
+            opt = plain.amount() - c.amount() if leg == "cap" else c.amount() - plain.amount()
+            pv += opt * mkobj.disc.discount(e)
+    return sg * pv, f"QuantLib LinearTsrPricer, flat {browser['flatVolBp']:.1f} bp normal, mean reversion {float(t.get('a', 0.03)):.2%}"
 
 
 def main():

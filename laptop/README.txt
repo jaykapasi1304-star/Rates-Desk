@@ -40,13 +40,28 @@ At 02:37 IST, or as soon as the laptop wakes if it was asleep, the server:
 - refreshes the official data (FRED, NY Fed, ECB, auctions, Treasury prices, CFTC futures positioning),
 - runs ORE on the book you sent at your last end-of-day close,
 - reads the public research feeds (Fed, New York Fed, ECB, Bank of England, RBI, BIS, NBER, arXiv,
-  ING THINK),
+  ING THINK) and any SSRN feeds you follow (Research > Library > "SSRN feeds you follow"),
 - asks Claude Code to write the market digest, then the research (morning note, a dossier for each
-  currency you trade, new library entries and measurable views, with web search of public sources only),
-  then the morning trade ideas, which now use the research.
+  currency you trade, new library entries and measurable views, with web search of public sources only,
+  including SSRN working papers on what you trade), then the morning trade ideas, which use the research.
+  The research follows your current book and the market: while the desk is open it keeps an agenda of
+  where your positions meet what the market is doing (risk by maturity and vega, against moves, policy
+  pricing, data, positioning, supply and funding) and sends it to this laptop whenever your book or the
+  market data changes; the night's run starts from that agenda and re-checks it against fresh data.
+- refreshes about two years of euro area AAA government yields from the ECB (data/eur_aaa_hist.json) for the
+  Event playbook (Dashboard > Event playbook), which shows how rates and your current book moved around past
+  Fed, ECB, Bank of England and RBI decisions and US CPI and payrolls.
+- appends the day's moves to the long daily histories that VaR and ES, the Event playbook and the relative-value
+  pages use (data/hist_usd.json, hist_eur.json, hist_gbp.json, hist_fx.json) and the official SOFR, €STR and
+  SONIA fixings (data/hist_fix.json). The first run downloads the Bank of England's curve archives (about 50 MB)
+  and builds hist_gbp.json here on the laptop; later runs only fetch the current month. INR has no download the
+  desk may use: save FBIL's MIBOR-OIS rates yourself and load them on Risk > VaR and ES.
 Run it any time with:   py rdserver.py nightly
 The digest, research and ideas use your Claude plan's usage limits, like the cloud job did. On the
-Research pages, "Write it now", "Refresh this dossier" and "Ask" run Claude Code on demand.
+Research pages, "Write it now", "Refresh this dossier", "Ask" and "Find papers" (Library: SSRN first, then
+NBER, arXiv and central-bank papers) run Claude Code on demand. SSRN is used through its public abstract
+pages and the RSS feeds SSRN publishes (the RSS icon on an author page or a Top 10 page); PDFs are never
+downloaded and nothing behind a login is read.
 
 YOUR DATA
 Everything private (book, closes, ideas, ORE results, digest, research) is in the "private" folder on this laptop.

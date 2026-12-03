@@ -1,8 +1,11 @@
 # Public research and central-bank feeds for the laptop's research engine (RSS 2.0, RSS 1.0/RDF, Atom and the arXiv API).
 # Prints JSON {"at", "items": [...], "health": [...]}. Items keep the title, link, date, authors and the publisher's short
 # description only on the laptop, for Claude to read; the app shows Claude's own summaries and the links, never the text.
-# Usage: python3 tools/research_feeds.py            (fetch all sources)
-#        python3 tools/research_feeds.py selftest   (check the parser on built-in samples)
+# SSRN papers come from the RSS feeds SSRN publishes on its author and rankings pages (Top 10 lists), which you add on
+# the Library page; the nightly research also finds SSRN papers through web search. SSRN's site is never crawled here.
+# Usage: python3 tools/research_feeds.py                   (fetch all sources)
+#        python3 tools/research_feeds.py --extra FILE      (also the feeds listed in FILE: [{"id","name","url","ccys"}])
+#        python3 tools/research_feeds.py selftest          (check the parser on built-in samples)
 import datetime as dt, email.utils, hashlib, html, json, re, sys, urllib.request
 import xml.etree.ElementTree as ET
 
@@ -113,25 +116,52 @@ def parse(b):
     return out
 
 
-def fetch_all(days=21, per=25):
+SSRN = re.compile(r'^https://([a-z0-9-]+\.)*ssrn\.com/', re.I)
+
+
+def extra_sources(path):
+    """Feeds the user added (SSRN author or Top 10 RSS links only), as (id, name, kind, url, ccys, keep_all) rows."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for i, r in enumerate(rows if isinstance(rows, list) else []):
+        url = str((r or {}).get('url', '')).strip()
+        if not SSRN.match(url):
+            continue
+        ccys = [c for c in (r.get('ccys') or []) if c in ('USD', 'EUR', 'GBP', 'INR')] or ['USD', 'EUR', 'GBP', 'INR']
+        sid = re.sub(r'[^a-z0-9-]', '-', str(r.get('id') or f'ssrn-{i + 1}').lower())[:30]
+        out.append((sid, str(r.get('name') or 'SSRN feed')[:80], 'paper', url, ccys, True))
+    return out
+
+
+def fetch_all(days=21, per=25, extra=()):
     cut = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    cut_mine = (dt.date.today() - dt.timedelta(days=90)).isoformat()  # an SSRN Top 10 list covers papers from the last 60 days
     items, health, seen = [], [], set()
-    for sid, name, kind, url, ccys in SOURCES:
+    for src in list(SOURCES) + list(extra):
+        sid, name, kind, url, ccys = src[:5]
+        keep_all = len(src) > 5 and src[5]
         try:
-            got = [x for x in parse(get(url)) if x['title'] and x['url'].startswith('http')]
-            fresh = [x for x in got if not x['date'] or x['date'] >= cut]
-            if kind in ('paper', 'bank'):  # keep what touches rates, money or macro; the rest of a broad series is noise here
+            body = get(url)
+            if keep_all and re.match(rb'\s*(<!doctype html|<html)', body[:300], re.I):
+                raise ValueError('this link is a web page, not a feed: use the link behind the RSS icon on the SSRN page')
+            got = [x for x in parse(body) if x['title'] and x['url'].startswith('http')]
+            fresh = [x for x in got if not x['date'] or x['date'] >= (cut_mine if keep_all else cut)]
+            if kind in ('paper', 'bank') and not keep_all:  # keep what touches rates, money or macro; feeds you chose are kept whole
                 fresh = [x for x in fresh if RATES.search(x['title'] + ' ' + x['desc'])]
             n = 0
             for x in fresh[:per]:
                 if x['url'] in seen:
                     continue
                 seen.add(x['url'])
-                items.append({'id': f"{sid}-{hashlib.sha1(x['url'].encode()).hexdigest()[:10]}", 'src': sid, 'source': name, 'kind': kind, 'ccys': ccys, **x})
+                items.append({'id': f"{sid}-{hashlib.sha1(x['url'].encode()).hexdigest()[:10]}", 'src': sid, 'source': name, 'kind': kind, 'ccys': ccys, **x, **({'mine': True} if keep_all else {})})
                 n += 1
-            health.append({'id': sid, 'name': name, 'kind': kind, 'ok': True, 'items': n, 'seen': len(got)})
+            health.append({'id': sid, 'name': name, 'kind': kind, 'ok': True, 'items': n, 'seen': len(got), **({'mine': True} if keep_all else {})})
         except Exception as e:  # one feed failing leaves the rest
-            health.append({'id': sid, 'name': name, 'kind': kind, 'ok': False, 'items': 0, 'err': str(e)[:160]})
+            health.append({'id': sid, 'name': name, 'kind': kind, 'ok': False, 'items': 0, 'err': str(e)[:160], **({'mine': True} if keep_all else {})})
     items.sort(key=lambda x: x.get('date') or '', reverse=True)
     return {'v': 1, 'kind': 'rsraw', 'at': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'items': items, 'health': health}
 
@@ -155,6 +185,21 @@ def selftest():
     c = parse(atom)
     assert c[0]['url'] == 'http://arxiv.org/abs/2612.00001v1' and c[0]['authors'] == 'A. Author' and c[0]['date'] == '2026-12-01', c
     assert day('02 Dec 2026') == '2026-12-02' and day('') is None
+    import os, tempfile
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+        json.dump([{'id': 'SSRN FEN', 'name': 'SSRN top 10', 'url': 'https://papers.ssrn.com/sol3/x.cfm?y=1', 'ccys': ['USD', 'XXX']},
+                   {'name': 'not ssrn', 'url': 'https://example.org/feed'}, {'name': 'plain http', 'url': 'http://papers.ssrn.com/feed'}], f)
+    ex = extra_sources(f.name)
+    os.unlink(f.name)
+    assert ex == [('ssrn-fen', 'SSRN top 10', 'paper', 'https://papers.ssrn.com/sol3/x.cfm?y=1', ['USD'], True)], ex
+    real = globals()['get']
+    try:
+        globals()['get'] = lambda u: b'<!DOCTYPE html><html><body>SSRN page</body></html>'
+        r = fetch_all(extra=ex)
+        h = [x for x in r['health'] if x['id'] == 'ssrn-fen'][0]
+        assert not h['ok'] and 'RSS icon' in h['err'] and h.get('mine'), h
+    finally:
+        globals()['get'] = real
     print('research_feeds selftest ok')
 
 
@@ -162,4 +207,5 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'selftest':
         selftest()
     else:
-        print(json.dumps(fetch_all(), separators=(',', ':'), ensure_ascii=False))
+        ex = extra_sources(sys.argv[sys.argv.index('--extra') + 1]) if '--extra' in sys.argv[:-1] else []
+        print(json.dumps(fetch_all(extra=ex), separators=(',', ':'), ensure_ascii=False))
