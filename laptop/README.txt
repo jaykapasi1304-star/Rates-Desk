@@ -30,6 +30,9 @@ EVERY DAY
   open while you work; closing it stops the server.
 - Or run "Start with Windows.bat" once, so the server starts quietly whenever you log in. Then just
   open http://localhost:8787 (bookmark it).
+- After an update to rdserver.py, or if Rates Desk seems stuck, double-click "Restart Rates Desk.bat":
+  it stops the server that is running (only Python processes running rdserver.py) and starts it again
+  quietly. The page and tools update themselves from GitHub each night; rdserver.py does not.
 
 NIGHTLY JOBS (on the laptop, Monday to Saturday)
 At 02:37 IST, or as soon as the laptop wakes if it was asleep, the server:
